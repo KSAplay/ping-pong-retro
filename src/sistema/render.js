@@ -1,61 +1,64 @@
+//---------------------------------------------------------------------------
+//                              IMPORTS
+//---------------------------------------------------------------------------
 import { barra1, barra2, pelota } from "../juego/objetos.js";
+import { esMovil } from "../utils.js";
 
-// Canvas y Contexto 2D
+//---------------------------------------------------------------------------
+//                              CONSTANTES
+//---------------------------------------------------------------------------
 const canvas = document.getElementById("mesa");
 /** @type {CanvasRenderingContext2D} */
 const ctx = canvas.getContext("2d");
 
-export var canvasAncho;
-export var canvasAlto;
+/**
+ * Grosor (px) del borde de la mesa. Como se dibuja con `strokeRect` en (0, 0),
+ * solo la mitad queda dentro del canvas: por eso las colisiones usan `grosorBorde / 2`.
+ */
 export const grosorBorde = 15;
 
-export var estaJugando = false;
+/** Patrón de guiones [trazo, espacio] de la línea central según el dispositivo. */
+const GUIONES_MOVIL = [15, 10];
+const GUIONES_ESCRITORIO = [15, 20];
 
+//---------------------------------------------------------------------------
+//                                ESTADO
+//---------------------------------------------------------------------------
+/** Ancho actual del canvas en px. */
+export let canvasAncho;
+/** Alto actual del canvas en px. */
+export let canvasAlto;
+/** Si es `true` se dibujan la pelota y la línea central. */
+export let estaJugando = false;
+
+//---------------------------------------------------------------------------
+//                         FUNCIONES EXPORTADAS
+//---------------------------------------------------------------------------
+/**
+ * Ajusta el tamaño del canvas a la ventana, dejando un margen de 1/14.
+ */
 export function init() {
   canvasAncho = window.innerWidth - window.innerWidth / 14;
   canvasAlto = window.innerHeight - window.innerHeight / 14;
-  ctx.canvas.width = canvasAncho;
-  ctx.canvas.height = canvasAlto;
+  canvas.width = canvasAncho;
+  canvas.height = canvasAlto;
 }
 
+/**
+ * Dibuja la mesa, las barras y, si se está jugando, la línea central y la pelota.
+ */
 export function renderizar() {
-  // Bordes
   ctx.beginPath();
+  // Bordes de la mesa
   ctx.strokeStyle = "white";
   ctx.lineWidth = grosorBorde;
   ctx.strokeRect(0, 0, canvasAncho, canvasAlto);
-  ctx.stroke();
-  // Barra 1
-  ctx.fillStyle = barra1.color;
-  ctx.fillRect(
-    barra1.x,
-    barra1.y - barra1.largo / 2,
-    barra1.ancho,
-    barra1.largo
-  );
-  // Barra 2
-  ctx.fillStyle = barra2.color;
-  ctx.fillRect(
-    barra2.x - barra2.ancho,
-    barra2.y - barra2.largo / 2,
-    barra2.ancho,
-    barra2.largo
-  );
-  // Renderizas figuras del juego en acción
+  // Barras (barra2.x es su borde derecho)
+  dibujarBarra(barra1, barra1.x);
+  dibujarBarra(barra2, barra2.x - barra2.ancho);
+
   if (estaJugando) {
-    // Línea central
-    if (window.innerWidth < 990) {
-      ctx.lineWidth = grosorBorde / 8;
-      ctx.setLineDash([15, 10]);
-    } else {
-      ctx.lineWidth = grosorBorde / 5;
-      ctx.setLineDash([15, 20]);
-    }
-    ctx.moveTo(canvasAncho / 2, 0);
-    ctx.lineTo(canvasAncho / 2, canvasAlto);
-    ctx.stroke();
-    ctx.setLineDash([]);
-    // Pelota
+    dibujarLineaCentral();
     ctx.fillStyle = pelota.color;
     ctx.fillRect(
       pelota.x - pelota.radio / 2,
@@ -63,16 +66,52 @@ export function renderizar() {
       pelota.radio,
       pelota.radio
     );
-    ctx.closePath();
-  } else {
-    ctx.closePath();
   }
+  ctx.closePath();
 }
 
+/** Borra todo el contenido del canvas. */
 export function limpiar() {
   ctx.clearRect(0, 0, canvasAncho, canvasAlto);
 }
 
-export function setJugando(boolean) {
-  estaJugando = boolean;
+/**
+ * Indica si hay una partida en curso (cambia lo que se dibuja).
+ * @param {boolean} valor
+ */
+export function setJugando(valor) {
+  estaJugando = valor;
+}
+
+/**
+ * Posición y tamaño del canvas en la ventana, para convertir coordenadas
+ * de pantalla (toques) a coordenadas del canvas.
+ * @returns {DOMRect}
+ */
+export function rectCanvas() {
+  return canvas.getBoundingClientRect();
+}
+
+//---------------------------------------------------------------------------
+//                          FUNCIONES INTERNAS
+//---------------------------------------------------------------------------
+/**
+ * Dibuja una barra como rectángulo centrado verticalmente en `barra.y`.
+ * @param {typeof barra1} barra Barra a dibujar.
+ * @param {number} xIzquierda Coordenada X de su borde izquierdo.
+ */
+function dibujarBarra(barra, xIzquierda) {
+  ctx.fillStyle = barra.color;
+  ctx.fillRect(xIzquierda, barra.y - barra.largo / 2, barra.ancho, barra.largo);
+}
+
+/** Dibuja la línea discontinua que divide la mesa por la mitad. */
+function dibujarLineaCentral() {
+  const movil = esMovil();
+  ctx.lineWidth = movil ? grosorBorde / 8 : grosorBorde / 5;
+  ctx.setLineDash(movil ? GUIONES_MOVIL : GUIONES_ESCRITORIO);
+  ctx.moveTo(canvasAncho / 2, 0);
+  ctx.lineTo(canvasAncho / 2, canvasAlto);
+  ctx.stroke();
+  ctx.setLineDash([]);
 }

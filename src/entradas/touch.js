@@ -1,103 +1,98 @@
+//---------------------------------------------------------------------------
+//                              IMPORTS
+//---------------------------------------------------------------------------
 import { barra1, barra2 } from "../juego/objetos.js";
-import { canvasAncho } from "../sistema/render.js";
+import { canvasAncho, rectCanvas } from "../sistema/render.js";
 
-export const toques = {};
-let toquesActivos = 0;
+//---------------------------------------------------------------------------
+//                                ESTADO
+//---------------------------------------------------------------------------
+/**
+ * @typedef {Object} Toque
+ * @property {number} y Posición vertical del dedo en coordenadas del canvas.
+ * @property {typeof barra1} barra Barra que controla (según la mitad tocada).
+ */
 
+/**
+ * Toques activos, indexados por `Touch.identifier`. Los identificadores son
+ * arbitrarios según el navegador (en iOS no empiezan en 0), por eso un Map.
+ * @type {Map<number, Toque>}
+ */
+const toques = new Map();
+
+//---------------------------------------------------------------------------
+//                         FUNCIONES EXPORTADAS
+//---------------------------------------------------------------------------
+/** Registra los eventos táctiles. */
 export function init() {
-  // Asignamos los eventos touch
   document.addEventListener("touchstart", touchStart);
   document.addEventListener("touchmove", touchMove);
   document.addEventListener("touchend", touchEnd);
+  document.addEventListener("touchcancel", touchEnd);
 }
 
+/**
+ * Calcula hacia dónde debe moverse una barra para acercarse a los dedos que la
+ * controlan. Si algún dedo está por encima, tiene prioridad "arriba".
+ * @param {typeof barra1} barra Barra a evaluar.
+ * @param {number} [factor=1] Factor de tiempo del frame (1 = 60 fps).
+ * @returns {"arriba" | "abajo" | null} Dirección, o `null` si no hay que moverla.
+ */
+export function direccionToque(barra, factor = 1) {
+  // Zona muerta del tamaño de un paso, para que la barra no oscile bajo el dedo
+  const zonaMuerta = barra.getVelocidad() * Math.max(factor, 1);
+  let haciaAbajo = false;
+
+  for (const toque of toques.values()) {
+    if (toque.barra !== barra) continue;
+    if (toque.y < barra.getY() - zonaMuerta) return "arriba";
+    if (toque.y > barra.getY() + zonaMuerta) haciaAbajo = true;
+  }
+  return haciaAbajo ? "abajo" : null;
+}
+
+//---------------------------------------------------------------------------
+//                          FUNCIONES INTERNAS
+//---------------------------------------------------------------------------
+/**
+ * Registra cada dedo nuevo y le asigna la barra de la mitad de la mesa que tocó.
+ * @param {TouchEvent} event
+ */
 function touchStart(event) {
-  for (let i = 0; i < event.touches.length; i++) {
-    const id = event.touches[i].identifier;
-    toques[id] = {
-      x: event.touches[i].clientX,
-      y: event.touches[i].clientY,
-      estaTocando: true,
-      barraSeleccionada: "ninguno",
-    };
-    if (toques[id].x < canvasAncho / 2) {
-      toques[id].barraSeleccionada = "barra1";
-    }
+  const rect = rectCanvas();
+  const mitad = canvasAncho / 2;
 
-    if (toques[id].x > canvasAncho / 2) {
-      toques[id].barraSeleccionada = "barra2";
-    }
+  for (let i = 0; i < event.changedTouches.length; i++) {
+    const t = event.changedTouches[i];
+    const x = t.clientX - rect.left;
+    if (x === mitad) continue; // justo en la línea central: no controla ninguna
+    toques.set(t.identifier, {
+      y: t.clientY - rect.top,
+      barra: x < mitad ? barra1 : barra2,
+    });
   }
 }
 
+/**
+ * Actualiza la posición vertical de los dedos que se movieron.
+ * @param {TouchEvent} event
+ */
 function touchMove(event) {
-  for (let i = 0; i < event.touches.length; i++) {
-    const id = event.touches[i].identifier;
-    if (toques[id].estaTocando) {
-      toques[id].y = event.touches[i].clientY;
-    }
+  const rect = rectCanvas();
+
+  for (let i = 0; i < event.changedTouches.length; i++) {
+    const t = event.changedTouches[i];
+    const toque = toques.get(t.identifier);
+    if (toque) toque.y = t.clientY - rect.top;
   }
 }
 
+/**
+ * Elimina los dedos que se levantaron o cuyo toque canceló el navegador.
+ * @param {TouchEvent} event
+ */
 function touchEnd(event) {
   for (let i = 0; i < event.changedTouches.length; i++) {
-    const id = event.changedTouches[i].identifier;
-    toques[id].estaTocando = false;
-    toques[id].barraSeleccionada = "ninguno";
-    // delete toques[id];
+    toques.delete(event.changedTouches[i].identifier);
   }
-}
-
-export function estaTocandoIzquierda() {
-  let aux = false;
-  if (Object.keys(toques).length > 0) {
-    for (let i = 0; i < Object.keys(toques).length; i++) {
-      if (toques[i].barraSeleccionada === "barra1" && toques[i].estaTocando) {
-        aux = true;
-      }
-    }
-  }
-  return aux;
-}
-
-export function estaTocandoDerecha() {
-  let aux = false;
-  if (Object.keys(toques).length > 0) {
-    for (let i = 0; i < Object.keys(toques).length; i++) {
-      if (toques[i].barraSeleccionada === "barra2" && toques[i].estaTocando) {
-        aux = true;
-      }
-    }
-  }
-  return aux;
-}
-
-export function estaTocandoSobre(barraObjeto, barraNombre) {
-  let aux = false;
-  if (Object.keys(toques).length > 0) {
-    for (let i = 0; i < Object.keys(toques).length; i++) {
-      if (
-        toques[i].barraSeleccionada === barraNombre &&
-        toques[i].y < barraObjeto.getY() - barraObjeto.getVelocidad()
-      ) {
-        aux = true;
-      }
-    }
-  }
-  return aux;
-}
-
-export function estaTocandoDebajo(barraObjeto, barraNombre) {
-  let aux = false;
-  if (Object.keys(toques).length > 0) {
-    for (let i = 0; i < Object.keys(toques).length; i++) {
-      if (
-        toques[i].barraSeleccionada === barraNombre &&
-        toques[i].y > barraObjeto.getY() + barraObjeto.getVelocidad()
-      ) {
-        aux = true;
-      }
-    }
-  }
-  return aux;
 }

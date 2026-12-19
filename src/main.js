@@ -5,35 +5,140 @@ import * as sonido from "./sistema/sonido.js";
 import * as teclado from "./entradas/teclado.js";
 import * as touch from "./entradas/touch.js";
 import * as render from "./sistema/render.js";
-import { barra1, barra2, pelota } from "./juego/objetos.js";
 import * as barraIA from "./juego/maquina.js";
-//---------------------------------------------------------------------------
-//                             VARIABLES
-//---------------------------------------------------------------------------
-const SEGUNDO = 1000;
-var update,
-  guia,
-  estaMostrandoGuia = false;
-var timeDelta = 0,
-  lastTick;
-var distanciaBarras; // Distancia que separa el borde de la barra
-var velocidadBarras; // Velocidad de ambas barras
-var largoBarras; // Largo de ambas barras por defecto
-var minVelocidadX, maxVelocidadX; // Variación de la velocidad min y max de X al golpear con la barra
-var minVelocidadY, maxVelocidadY; // Variación de la velocidad min y max de Y al golpear con la barra
-var puntajeBarra1 = 0,
-  puntajeBarra2 = 0,
-  metaPuntaje = 5; // Variables de puntaje
-var nombreJugador1 = "Jugador 1",
-  nombreJugador2 = "Jugador 2"; // Nombre de los jugadores
-var menuActual = document.querySelector(".menu-principal"),
-  menuAnterior; // Variables para el botón "Regresar"
-var jugandoSolo = false; // Variables de estado
+import { barra1, barra2, pelota } from "./juego/objetos.js";
+import { SEGUNDO, numeroAleatorio, esMovil, esVertical } from "./utils.js";
 
 //---------------------------------------------------------------------------
-//                       FUNCIÓN INCIAL DEL JUEGO
+//                             CONSTANTES
 //---------------------------------------------------------------------------
+/** Duración (ms) de un frame a 60 fps: referencia de la velocidad de las barras. */
+const FRAME_60 = SEGUNDO / 60;
+/** Máximo de ms simulados por frame, para que la pelota no salte tras una pausa. */
+const MAX_TIME_DELTA = 50;
+/** Separación (px) entre cada borde lateral y su barra. */
+const DISTANCIA_BARRAS = 40;
+/** Puntos necesarios para ganar la partida. */
+const META_PUNTAJE = 5;
+/** Lado (px) de la pelota en escritorio. */
+const TAMANO_PELOTA = 15;
+/** Escala de la pelota y del grosor de las barras en móvil. */
+const ESCALA_MOVIL_PELOTA = 0.6;
+const ESCALA_MOVIL_BARRA = 0.8;
+/** Mitad visible del borde de la mesa (ver `render.grosorBorde`). */
+const MITAD_BORDE = render.grosorBorde / 2;
+/** Clave con la que se marca en `history.state` la entrada propia del juego. */
+const CLAVE_HISTORIAL = "pingPong";
+
+/** Elementos del DOM que el juego manipula. */
+const ui = {
+  interfaz: document.querySelector(".interfaz"),
+  avisoGirar: document.querySelector(".aviso-girar-pantalla"),
+  puntajeJugando: document.querySelector(".puntaje-jugando"),
+  gameOver: document.querySelector(".game-over"),
+  pausa: document.querySelector(".pausa"),
+  ganador: document.querySelector(".ganador"),
+  menuPrincipal: document.querySelector(".menu-principal"),
+  menuMultijugador: document.querySelector(".menu-multijugador"),
+  menuComoJugar: document.querySelector(".menu-como-jugar"),
+  menuOpciones: document.querySelector(".menu-opciones"),
+  guiaDesktop: document.querySelector(".contenedor-guia-desktop"),
+  guiaMovil: document.querySelector(".contenedor-guia-movil"),
+  checkPantallaCompleta: document.querySelector(".screen"),
+};
+
+/** Capas superpuestas al canvas; solo una se muestra a la vez. */
+const PANTALLAS = [
+  ui.interfaz,
+  ui.avisoGirar,
+  ui.puntajeJugando,
+  ui.gameOver,
+  ui.pausa,
+];
+
+/**
+ * @typedef {Object} Jugador
+ * @property {typeof barra1} barra Barra que controla.
+ * @property {string} nombre Nombre mostrado al ganar.
+ * @property {number} puntaje Puntos en la partida actual.
+ * @property {HTMLElement} marcador Marcador durante la partida.
+ * @property {HTMLElement} marcadorFinal Marcador de la pantalla de Game Over.
+ * @property {string} teclaArriba Tecla para subir.
+ * @property {string} teclaAbajo Tecla para bajar.
+ * @property {1 | -1} sentido Hacia dónde mira su cara frontal (1 = derecha, -1 = izquierda).
+ * @property {"izquierda" | "derecha"} direccionEntrante Dirección de la pelota cuando va hacia su barra.
+ * @property {"izquierda" | "derecha"} direccionSaliente Dirección de la pelota tras golpear su barra.
+ */
+
+/** @type {[Jugador, Jugador]} */
+const jugadores = [
+  {
+    barra: barra1,
+    nombre: "Jugador 1",
+    puntaje: 0,
+    marcador: document.querySelector(".puntaje-1"),
+    marcadorFinal: document.querySelector(".puntaje-final-1"),
+    teclaArriba: "w",
+    teclaAbajo: "s",
+    sentido: 1,
+    direccionEntrante: "izquierda",
+    direccionSaliente: "derecha",
+  },
+  {
+    barra: barra2,
+    nombre: "Jugador 2",
+    puntaje: 0,
+    marcador: document.querySelector(".puntaje-2"),
+    marcadorFinal: document.querySelector(".puntaje-final-2"),
+    teclaArriba: "ArrowUp",
+    teclaAbajo: "ArrowDown",
+    sentido: -1,
+    direccionEntrante: "derecha",
+    direccionSaliente: "izquierda",
+  },
+];
+const [jugador1, jugador2] = jugadores;
+
+/**
+ * Foto de una partida en proporciones del canvas, para conservarla al
+ * redimensionar. Las velocidades de la pelota escalan con el ancho.
+ * @typedef {Object} EstadoPartida
+ * @property {number} pelotaX X de la pelota / ancho.
+ * @property {number} pelotaY Y de la pelota / alto.
+ * @property {number} velocidadX Velocidad X de la pelota / ancho.
+ * @property {number} velocidadY Velocidad Y de la pelota / ancho.
+ * @property {"izquierda" | "derecha"} direccionX
+ * @property {"arriba" | "abajo"} direccionY
+ * @property {number[]} barrasY Y de cada barra / alto.
+ * @property {number[]} puntajes Puntaje de cada jugador.
+ */
+
+//---------------------------------------------------------------------------
+//                               ESTADO
+//---------------------------------------------------------------------------
+let juegoIniciado = false; // gameStart() ya se ejecutó
+let jugandoSolo = false; // la barra 2 la controla la IA
+let idFrameJuego; // id de requestAnimationFrame del gameLoop
+let idFrameGuia; // id de requestAnimationFrame de la guía "Cómo jugar"
+let estaMostrandoGuia = false;
+let estaPausado = false;
+let ignorarPopstate = false; // el próximo popstate lo provocó history.back() propio
+let lastTick = 0; // marca de tiempo del frame anterior del juego
+let lastTickGuia = 0; // marca de tiempo del frame anterior de la guía
+let menuAnterior; // menú al que vuelve el botón REGRESAR
+// Rango de velocidad (px/ms) que toma la pelota al golpear una barra
+let minVelocidadX, maxVelocidadX, minVelocidadY, maxVelocidadY;
+
+//---------------------------------------------------------------------------
+//                       FUNCIÓN INICIAL DEL JUEGO
+//---------------------------------------------------------------------------
+/**
+ * Inicializa los sistemas (sonido, render, entradas) y dibuja la mesa.
+ * Solo se ejecuta una vez: llamarla de nuevo duplicaría los listeners.
+ */
 function gameStart() {
+  if (juegoIniciado) return;
+  juegoIniciado = true;
   sonido.init();
   render.init();
   teclado.init();
@@ -42,498 +147,607 @@ function gameStart() {
   render.limpiar();
   render.renderizar();
 }
+
 //---------------------------------------------------------------------------
 //                       FUNCIÓN BUCLE DEL JUEGO
 //---------------------------------------------------------------------------
+/**
+ * Un frame de la partida: dibuja, mueve pelota y barras, resuelve colisiones
+ * y puntos, y programa el siguiente frame mientras nadie haya ganado.
+ * @param {DOMHighResTimeStamp} time Marca de tiempo de requestAnimationFrame.
+ */
 function gameLoop(time) {
-  // ---------- Renderizar la pantalla ----------
   render.limpiar();
   render.renderizar();
 
-  // ---------- Movimieto de la Pelota ----------
-  timeDelta = lastTick ? time - lastTick : 0;
+  const timeDelta = calcularDelta(time, lastTick);
   lastTick = time;
-  pelota.setX(
-    pelota.getX() +
-      (pelota.getDireccionX() == "izquierda" ? -1 : 1) *
-        pelota.getVelocidadX() *
-        timeDelta
-  );
-  pelota.setY(
-    pelota.getY() +
-      (pelota.getDireccionY() == "arriba" ? -1 : 1) *
-        pelota.getVelocidadY() *
-        timeDelta
-  );
 
-  // ---------- Movimieto de la Barra 1 ----------
-  // Teclado
-  if (teclado.estaPresionando("w") || teclado.estaPresionando("W")) {
-    barra1.mover("arriba");
-  } else if (teclado.estaPresionando("s") || teclado.estaPresionando("S")) {
-    barra1.mover("abajo");
-  }
-  // Móvil o Tablet
-  if (touch.estaTocandoIzquierda()) {
-    if (touch.estaTocandoSobre(barra1, "barra1")) {
-      barra1.mover("arriba");
-    } else if (touch.estaTocandoDebajo(barra1, "barra1")) {
-      barra1.mover("abajo");
-    }
-  }
-  // ---------- Movimieto de la Barra 2 ----------
-  if (jugandoSolo) {
-    barraIA.moverBarra2();
+  moverPelota(timeDelta);
+  procesarEntradaJugadores(timeDelta / FRAME_60, !jugandoSolo);
+  rebotarEnBordes();
+  jugadores.forEach(rebotarEnBarra);
+  comprobarPuntos();
+
+  const ganador = jugadores.find((j) => j.puntaje === META_PUNTAJE);
+  if (ganador) {
+    gameOver(ganador);
   } else {
-    // Teclado
-    if (teclado.estaPresionando("ArrowUp")) {
-      barra2.mover("arriba");
-    } else if (teclado.estaPresionando("ArrowDown")) {
-      barra2.mover("abajo");
-    }
-    // Móvil o Tablet
-    if (touch.estaTocandoDerecha()) {
-      if (touch.estaTocandoSobre(barra2, "barra2")) {
-        barra2.mover("arriba");
-      } else if (touch.estaTocandoDebajo(barra2, "barra2")) {
-        barra2.mover("abajo");
-      }
-    }
+    idFrameJuego = requestAnimationFrame(gameLoop);
+  }
+}
+
+//---------------------------------------------------------------------------
+//                       FUNCIÓN FINAL DEL JUEGO
+//---------------------------------------------------------------------------
+/**
+ * Detiene la partida y muestra la pantalla de Game Over con el ganador.
+ * @param {Jugador} ganador Jugador que llegó a la meta.
+ */
+function gameOver(ganador) {
+  cancelAnimationFrame(idFrameJuego);
+  render.setJugando(false);
+  centrarBarras();
+  render.limpiar();
+  render.renderizar();
+
+  jugadores.forEach((j) => (j.marcadorFinal.textContent = j.puntaje));
+  ui.ganador.textContent = ganador.nombre + "   gana  !";
+  mostrarPantalla(ui.gameOver);
+  sonido.reproducir(sonido.terminarJuego);
+}
+
+//---------------------------------------------------------------------------
+//                       LÓGICA DE LA PARTIDA
+//---------------------------------------------------------------------------
+/** Oculta el menú y arranca el bucle de la partida. */
+function empezar() {
+  render.setJugando(true);
+  mostrarPantalla(ui.puntajeJugando);
+  idFrameJuego = requestAnimationFrame(gameLoop);
+  sonido.reproducir(sonido.iniciarJuego);
+  sincronizarHistorial();
+}
+
+/**
+ * Restablece puntajes, velocidades y posiciones según el tamaño actual del
+ * canvas, y detiene cualquier bucle (partida o guía) en curso.
+ */
+function setValoresIniciales() {
+  cancelAnimationFrame(idFrameJuego);
+  detenerGuia();
+  estaPausado = false;
+  lastTick = 0;
+  render.setJugando(false);
+
+  jugadores.forEach((j) => {
+    j.puntaje = 0;
+    j.marcador.textContent = 0;
+  });
+
+  const ancho = render.canvasAncho;
+  const alto = render.canvasAlto;
+  minVelocidadX = (ancho * 0.4) / SEGUNDO;
+  maxVelocidadX = (ancho * 0.7) / SEGUNDO;
+  minVelocidadY = (ancho * 0.2) / SEGUNDO;
+  maxVelocidadY = (ancho * 0.7) / SEGUNDO;
+
+  // --- Barras ---
+  const movil = esMovil();
+  barra1.setX(DISTANCIA_BARRAS);
+  barra2.setX(ancho - DISTANCIA_BARRAS);
+  for (const barra of [barra1, barra2]) {
+    barra.setY(alto / 2);
+    barra.setLargo(alto / 6);
+    barra.setAncho(render.grosorBorde * (movil ? ESCALA_MOVIL_BARRA : 1));
+    barra.setColor("white");
+    barra.setVelocidad((alto * 20) / SEGUNDO); // px por frame a 60 fps
   }
 
-  // ----- Detecta la pelota en los bordes -----
-  // Borde de abajo
+  // --- Pelota ---
+  pelota.setX(ancho / 2);
+  pelota.setY(alto / 2);
+  pelota.setColor("white");
+  pelota.setRadio(TAMANO_PELOTA * (movil ? ESCALA_MOVIL_PELOTA : 1));
+  pelota.setVelocidadX((ancho * 0.4) / SEGUNDO);
+  pelota.setVelocidadY((ancho * 0.4) / SEGUNDO);
+  pelota.setDireccionX(numeroAleatorio(0, 1) ? "izquierda" : "derecha");
+  pelota.setDireccionY(numeroAleatorio(0, 1) ? "arriba" : "abajo");
+}
+
+/**
+ * Calcula los ms transcurridos desde el frame anterior, limitados a
+ * {@link MAX_TIME_DELTA} (p. ej. al volver a la pestaña tras minutos).
+ * @param {DOMHighResTimeStamp} time Marca de tiempo actual.
+ * @param {number} anterior Marca del frame anterior (0 si es el primero).
+ * @returns {number} Milisegundos a simular.
+ */
+function calcularDelta(time, anterior) {
+  return anterior ? Math.min(time - anterior, MAX_TIME_DELTA) : 0;
+}
+
+/**
+ * Avanza la pelota según su velocidad y dirección.
+ * @param {number} timeDelta Milisegundos transcurridos.
+ */
+function moverPelota(timeDelta) {
+  const signoX = pelota.getDireccionX() === "izquierda" ? -1 : 1;
+  const signoY = pelota.getDireccionY() === "arriba" ? -1 : 1;
+  pelota.setX(pelota.getX() + signoX * pelota.getVelocidadX() * timeDelta);
+  pelota.setY(pelota.getY() + signoY * pelota.getVelocidadY() * timeDelta);
+}
+
+/**
+ * Mueve las barras según teclado y táctil; la barra 2 la mueve la IA si no es humana.
+ * @param {number} factor Factor de tiempo del frame (1 = 60 fps).
+ * @param {boolean} barra2Humana `false` en modo un jugador.
+ */
+function procesarEntradaJugadores(factor, barra2Humana) {
+  moverBarraHumana(jugador1, factor);
+  if (barra2Humana) {
+    moverBarraHumana(jugador2, factor);
+  } else {
+    barraIA.moverBarra2(factor);
+  }
+}
+
+/**
+ * Mueve la barra de un jugador con su teclado y luego con sus toques.
+ * @param {Jugador} jugador
+ * @param {number} factor Factor de tiempo del frame (1 = 60 fps).
+ */
+function moverBarraHumana(jugador, factor) {
+  const { barra, teclaArriba, teclaAbajo } = jugador;
+  if (teclado.estaPresionando(teclaArriba)) {
+    barra.mover("arriba", factor);
+  } else if (teclado.estaPresionando(teclaAbajo)) {
+    barra.mover("abajo", factor);
+  }
+
+  const direccion = touch.direccionToque(barra, factor);
+  if (direccion) barra.mover(direccion, factor);
+}
+
+/** Invierte la dirección vertical de la pelota si toca el borde superior o inferior. */
+function rebotarEnBordes() {
+  const mitadPelota = pelota.getRadio() / 2;
+
   if (
-    pelota.getY() + pelota.getRadio() / 2 >=
-      render.canvasAlto - render.grosorBorde / 2 &&
-    pelota.getDireccionY() === "abajo"
+    pelota.getDireccionY() === "abajo" &&
+    pelota.getY() + mitadPelota >= render.canvasAlto - MITAD_BORDE
   ) {
     pelota.setDireccionY("arriba");
     sonido.reproducir(sonido.reboteBorde);
   }
-  // Borde de arriba
   if (
-    pelota.getY() - pelota.getRadio() / 2 <= render.grosorBorde / 2 &&
-    pelota.getDireccionY() === "arriba"
+    pelota.getDireccionY() === "arriba" &&
+    pelota.getY() - mitadPelota <= MITAD_BORDE
   ) {
     pelota.setDireccionY("abajo");
     sonido.reproducir(sonido.reboteBorde);
   }
-  // ---------- Detecta la pelota si rebota en la barra 1 ----------
-  if (
-    barra1.getX() < pelota.getX() &&
-    barra1.getX() + barra1.getAncho() > pelota.getX() - pelota.getRadio() / 2 &&
-    pelota.getY() >
-      barra1.getY() - barra1.getLargo() / 2 - pelota.getRadio() / 2 &&
-    pelota.getY() <
-      barra1.getY() + barra1.getLargo() / 2 + pelota.getRadio() / 2 &&
-    pelota.getDireccionX() === "izquierda"
-  ) {
-    pelota.setDireccionX("derecha");
-    // Cambia la velocidadX de la pelota dependiendo de donde golpea con la barra 1
-    pelota.setVelocidadY(
-      ((pelota.getY() < barra1.getY()
-        ? barra1.getY() - pelota.getY()
-        : pelota.getY() - barra1.getY()) /
-        (barra1.getLargo() / 2 + pelota.getRadio() / 2)) *
-        (maxVelocidadY - minVelocidadY) +
-        minVelocidadY
-    );
-    pelota.setVelocidadX(
-      ((pelota.getY() < barra1.getY()
-        ? pelota.getY() -
-          (barra1.getY() - barra1.getLargo() / 2 - pelota.getRadio() / 2)
-        : barra1.getY() +
-          barra1.getLargo() / 2 +
-          pelota.getRadio() / 2 -
-          pelota.getY()) /
-        (barra1.getLargo() / 2 + pelota.getRadio() / 2)) *
-        (maxVelocidadX - minVelocidadX) +
-        minVelocidadX
-    );
-    // Reproduce audio de rebote con la barra
-    sonido.reproducir(sonido.reboteBarra);
-  }
-  // ---------- Detecta la pelota si rebota en la barra 2 ----------
-  if (
-    barra2.getX() > pelota.getX() &&
-    barra2.getX() - barra2.getAncho() < pelota.getX() + pelota.getRadio() / 2 &&
-    pelota.getY() >
-      barra2.getY() - barra2.getLargo() / 2 - pelota.getRadio() / 2 &&
-    pelota.getY() <
-      barra2.getY() + barra2.getLargo() / 2 + pelota.getRadio() / 2 &&
-    pelota.getDireccionX() === "derecha"
-  ) {
-    pelota.setDireccionX("izquierda");
-    // Cambia la velocidadX de la pelota dependiendo de donde golpea con la barra 2
-    pelota.setVelocidadY(
-      ((pelota.getY() < barra2.getY()
-        ? barra2.getY() - pelota.getY()
-        : pelota.getY() - barra2.getY()) /
-        (barra2.getLargo() / 2 + pelota.getRadio() / 2)) *
-        (maxVelocidadY - minVelocidadY) +
-        minVelocidadY
-    );
-    pelota.setVelocidadX(
-      ((pelota.getY() < barra2.getY()
-        ? pelota.getY() -
-          (barra2.getY() - barra2.getLargo() / 2 - pelota.getRadio() / 2)
-        : barra2.getY() +
-          barra2.getLargo() / 2 +
-          pelota.getRadio() / 2 -
-          pelota.getY()) /
-        (barra2.getLargo() / 2 + pelota.getRadio() / 2)) *
-        (maxVelocidadX - minVelocidadX) +
-        minVelocidadX
-    );
-    // Reproduce audio de rebote con la barra
-    sonido.reproducir(sonido.reboteBarra);
-  }
+}
 
-  // ---------- Detecta si la pelota golpea con el borde detras de la barra 1 ----------
-  if (
-    pelota.getX() + pelota.getRadio() / 2 >=
-    render.canvasAncho - render.grosorBorde / 2
-  ) {
-    // Sumamos y mostramos punto para el jugador 1
-    puntajeBarra1++;
-    document.querySelector(".puntaje-1").textContent = puntajeBarra1;
-    // Reproduce audio del punto si no se ha llegado a la meta
-    if (puntajeBarra1 != metaPuntaje) {
-      sonido.reproducir(sonido.punto);
-    }
-    // Reposicionamos la pelota
-    pelota.setX(barra1.getX() + barra1.getAncho() + pelota.getRadio() / 2);
-    pelota.setY(barra1.getY());
-    // Ajustamos su velocidad a una velocidad aleatoria
-    pelota.setVelocidadX(
-      (render.canvasAncho * (numeroAleatorio(4, 7) / 10)) / SEGUNDO
-    );
-    pelota.setVelocidadY(
-      (render.canvasAncho * (numeroAleatorio(2, 7) / 10)) / SEGUNDO
-    );
+/**
+ * Si la pelota golpea la barra del jugador, la devuelve. La velocidad depende
+ * del punto de impacto: en el centro sale más rápida en X y más recta; en los
+ * extremos, más lenta en X y con más ángulo.
+ * @param {Jugador} jugador
+ */
+function rebotarEnBarra(jugador) {
+  const { barra, sentido } = jugador;
+  if (pelota.getDireccionX() !== jugador.direccionEntrante) return;
+
+  const mitadPelota = pelota.getRadio() / 2;
+  const caraFrontal = barra.getX() + sentido * barra.getAncho();
+  // Distancia máxima entre centros (vertical) para que haya contacto
+  const alcance = barra.getLargo() / 2 + mitadPelota;
+  const distanciaAlCentro = Math.abs(pelota.getY() - barra.getY());
+
+  const tocaEnX =
+    sentido * (pelota.getX() - barra.getX()) > 0 &&
+    sentido * (caraFrontal - pelota.getX()) > -mitadPelota;
+  const tocaEnY = distanciaAlCentro < alcance;
+  if (!tocaEnX || !tocaEnY) return;
+
+  const proporcion = distanciaAlCentro / alcance; // 0 = centro, 1 = extremo
+  pelota.setDireccionX(jugador.direccionSaliente);
+  pelota.setVelocidadY(
+    proporcion * (maxVelocidadY - minVelocidadY) + minVelocidadY
+  );
+  pelota.setVelocidadX(
+    (1 - proporcion) * (maxVelocidadX - minVelocidadX) + minVelocidadX
+  );
+  sonido.reproducir(sonido.reboteBarra);
+}
+
+/** Da el punto al jugador correspondiente si la pelota toca un borde lateral. */
+function comprobarPuntos() {
+  const mitadPelota = pelota.getRadio() / 2;
+  // Borde derecho (detrás de la barra 2): punto para el jugador 1
+  if (pelota.getX() + mitadPelota >= render.canvasAncho - MITAD_BORDE) {
+    anotarPunto(jugador1);
   }
-  // ---------- Detecta si la pelota golpea con el borde detras de la barra 2 ----------
-  if (pelota.getX() - pelota.getRadio() / 2 <= render.grosorBorde / 2) {
-    // Sumamos y mostramos punto para el jugador 2
-    puntajeBarra2++;
-    document.querySelector(".puntaje-2").textContent = puntajeBarra2;
-    // Reproduce audio del punto si no se ha llegado a la meta
-    if (puntajeBarra2 != metaPuntaje) {
-      sonido.reproducir(sonido.punto);
-    }
-    // Reposicionamos la pelota
-    pelota.setX(barra2.getX() - barra2.getAncho() - pelota.getRadio() / 2);
-    pelota.setY(barra2.getY());
-    // Ajustamos su velocidad a una velocidad aleatoria
-    pelota.setVelocidadX(
-      (render.canvasAncho * (numeroAleatorio(4, 7) / 10)) / SEGUNDO
-    );
-    pelota.setVelocidadY(
-      (render.canvasAncho * (numeroAleatorio(2, 7) / 10)) / SEGUNDO
-    );
-  }
-  // ---------- Verifica si terminó el juego ----------
-  if (puntajeBarra1 == metaPuntaje) {
-    gameOver(nombreJugador1);
-  } else if (puntajeBarra2 == metaPuntaje) {
-    gameOver(nombreJugador2);
-  } else {
-    update = window.requestAnimationFrame(gameLoop);
+  // Borde izquierdo (detrás de la barra 1): punto para el jugador 2
+  if (pelota.getX() - mitadPelota <= MITAD_BORDE) {
+    anotarPunto(jugador2);
   }
 }
-//---------------------------------------------------------------------------
-//                       FUNCIÓN FINAL DEL JUEGO
-//---------------------------------------------------------------------------
-function gameOver(ganador) {
-  // Terminamos el gameLoop
-  cancelAnimationFrame(update);
-  // Redefinimos valores
-  render.setJugando(false);
+
+/**
+ * Suma un punto, actualiza el marcador y saca la pelota desde la barra del
+ * jugador que anotó, con una velocidad aleatoria.
+ * @param {Jugador} jugador Jugador que anota.
+ */
+function anotarPunto(jugador) {
+  jugador.puntaje++;
+  jugador.marcador.textContent = jugador.puntaje;
+  // En el punto final suena el Game Over en su lugar
+  if (jugador.puntaje !== META_PUNTAJE) {
+    sonido.reproducir(sonido.punto);
+  }
+
+  const { barra, sentido } = jugador;
+  pelota.setX(
+    barra.getX() + sentido * (barra.getAncho() + pelota.getRadio() / 2)
+  );
+  pelota.setY(barra.getY());
+  pelota.setVelocidadX(
+    (render.canvasAncho * (numeroAleatorio(4, 7) / 10)) / SEGUNDO
+  );
+  pelota.setVelocidadY(
+    (render.canvasAncho * (numeroAleatorio(2, 7) / 10)) / SEGUNDO
+  );
+}
+
+/** Coloca ambas barras a media altura. */
+function centrarBarras() {
   barra1.setY(render.canvasAlto / 2);
   barra2.setY(render.canvasAlto / 2);
-  // Actualizamos la pantalla
+}
+
+/**
+ * Guarda la partida en proporciones del canvas actual.
+ * @returns {EstadoPartida}
+ */
+function capturarPartida() {
+  const ancho = render.canvasAncho;
+  const alto = render.canvasAlto;
+  return {
+    pelotaX: pelota.getX() / ancho,
+    pelotaY: pelota.getY() / alto,
+    velocidadX: pelota.getVelocidadX() / ancho,
+    velocidadY: pelota.getVelocidadY() / ancho,
+    direccionX: pelota.getDireccionX(),
+    direccionY: pelota.getDireccionY(),
+    barrasY: jugadores.map((j) => j.barra.getY() / alto),
+    puntajes: jugadores.map((j) => j.puntaje),
+  };
+}
+
+/**
+ * Restaura una partida guardada con {@link capturarPartida} sobre el canvas
+ * actual (debe llamarse después de `setValoresIniciales()`).
+ * @param {EstadoPartida} partida
+ */
+function restaurarPartida(partida) {
+  const ancho = render.canvasAncho;
+  const alto = render.canvasAlto;
+  pelota.setX(partida.pelotaX * ancho);
+  pelota.setY(partida.pelotaY * alto);
+  pelota.setVelocidadX(partida.velocidadX * ancho);
+  pelota.setVelocidadY(partida.velocidadY * ancho);
+  pelota.setDireccionX(partida.direccionX);
+  pelota.setDireccionY(partida.direccionY);
+  jugadores.forEach((j, i) => {
+    j.barra.setY(partida.barrasY[i] * alto);
+    j.puntaje = partida.puntajes[i];
+    j.marcador.textContent = j.puntaje;
+  });
+  render.setJugando(true);
+}
+
+//---------------------------------------------------------------------------
+//                       PAUSA E HISTORIAL
+//---------------------------------------------------------------------------
+/** Congela la partida en curso y muestra el menú de pausa. */
+function pausar() {
+  if (!render.estaJugando || estaPausado) return;
+  estaPausado = true;
+  cancelAnimationFrame(idFrameJuego);
   render.limpiar();
   render.renderizar();
-  // Mostrar ganador
-  document.querySelector(".puntaje-jugando").style.display = "none";
-  document.querySelector(".puntaje-final-1").textContent = puntajeBarra1;
-  document.querySelector(".puntaje-final-2").textContent = puntajeBarra2;
-  document.querySelector(".game-over").style.display = "flex";
-  document.querySelector(".ganador").textContent = ganador + "   gana  !";
-  // Reproducir sonido de Game Over
-  sonido.reproducir(sonido.terminarJuego);
+  mostrarPantalla(ui.pausa);
 }
 
-/* ------------------------ FUNCIONES AUXILIARES ------------------------ */
-
-function empezar() {
-  render.setJugando(true);
-  document.querySelector(".interfaz").style.display = "none";
-  document.querySelector(".puntaje-jugando").style.display = "flex";
-  update = window.requestAnimationFrame(gameLoop);
-  sonido.reproducir(sonido.iniciarJuego);
+/** Cierra el menú de pausa y continúa la partida donde quedó. */
+function reanudar() {
+  if (!estaPausado) return;
+  estaPausado = false;
+  lastTick = 0; // el primer frame no simula el tiempo que duró la pausa
+  mostrarPantalla(ui.puntajeJugando);
+  idFrameJuego = requestAnimationFrame(gameLoop);
+  sonido.reproducir(sonido.pressBoton);
 }
 
-function setValoresIniciales() {
-  // Establecer variables
-  estaMostrandoGuia = false;
-  distanciaBarras = 40;
-  velocidadBarras = (render.canvasAlto * 20) / SEGUNDO;
-  largoBarras = render.canvasAlto / 6;
-  (puntajeBarra1 = 0), (puntajeBarra2 = 0);
-  document.querySelector(".puntaje-1").textContent = puntajeBarra1;
-  document.querySelector(".puntaje-2").textContent = puntajeBarra2;
-  timeDelta = 0;
-  lastTick = 0;
-  render.setJugando(false);
-  minVelocidadX = (render.canvasAncho * 0.4) / SEGUNDO;
-  maxVelocidadX = (render.canvasAncho * 0.7) / SEGUNDO;
-  minVelocidadY = (render.canvasAncho * 0.2) / SEGUNDO;
-  maxVelocidadY = (render.canvasAncho * 0.7) / SEGUNDO;
-  cancelAnimationFrame(update);
-  // Establecer objetos
-  // --- Barra 1 ---
-  barra1.setX(distanciaBarras);
-  barra1.setY(render.canvasAlto / 2);
-  barra1.setLargo(largoBarras);
-  barra1.setAncho(render.grosorBorde);
-  barra1.setColor("white");
-  barra1.setVelocidad(velocidadBarras);
-  // --- Barra 2 ---
-  barra2.setX(render.canvasAncho - distanciaBarras);
-  barra2.setY(render.canvasAlto / 2);
-  barra2.setLargo(largoBarras);
-  barra2.setAncho(render.grosorBorde);
-  barra2.setColor("white");
-  barra2.setVelocidad(velocidadBarras);
-  // --- Pelota ---
-  pelota.setX(render.canvasAncho / 2);
-  pelota.setY(render.canvasAlto / 2);
-  pelota.setColor("white");
-  pelota.setRadio(15); // 15 por defecto
-  pelota.setVelocidadX((render.canvasAncho * 0.4) / SEGUNDO);
-  pelota.setVelocidadY((render.canvasAncho * 0.4) / SEGUNDO);
-  pelota.setDireccionX(numeroAleatorio(0, 1) ? "izquierda" : "derecha");
-  pelota.setDireccionY(numeroAleatorio(0, 1) ? "arriba" : "abajo");
+/**
+ * Acción "atrás" (tecla Escape, o botón/gesto atrás del móvil): pausa o
+ * reanuda la partida, sale del Game Over o vuelve de un submenú.
+ */
+function retroceder() {
+  if (estaPausado) {
+    reanudar();
+  } else if (render.estaJugando) {
+    pausar();
+    sonido.reproducir(sonido.pressBoton);
+  } else if (estaEnGameOver()) {
+    salir();
+  } else if (!ui.menuPrincipal.classList.contains("active")) {
+    regresar();
+  }
+  sincronizarHistorial();
+}
 
-  if (window.innerWidth < 990) {
-    pelota.setRadio(pelota.getRadio() * 0.6);
-    barra1.setAncho(barra1.getAncho() * 0.8);
-    barra2.setAncho(barra2.getAncho() * 0.8);
+/** @returns {boolean} true si se está mostrando la pantalla de Game Over. */
+function estaEnGameOver() {
+  return ui.gameOver.style.display === "flex";
+}
+
+/** @returns {boolean} true si se está en el menú principal, sin partida ni Game Over. */
+function estaEnInicio() {
+  return (
+    !render.estaJugando &&
+    !estaEnGameOver() &&
+    ui.menuPrincipal.classList.contains("active")
+  );
+}
+
+/**
+ * Mantiene una entrada propia en el historial mientras no se esté en el menú
+ * principal, para que el botón/gesto "atrás" del móvil llame a
+ * {@link retroceder} en vez de abandonar la página. En el inicio la retira,
+ * así "atrás" vuelve a salir de la página como siempre.
+ */
+function sincronizarHistorial() {
+  // Hay un history.back() propio en curso: history.state aún no se actualizó
+  if (ignorarPopstate) return;
+  const hayEntrada = history.state?.[CLAVE_HISTORIAL] === true;
+  if (estaEnInicio()) {
+    if (hayEntrada) {
+      ignorarPopstate = true;
+      history.back();
+    }
+  } else if (!hayEntrada) {
+    history.pushState({ [CLAVE_HISTORIAL]: true }, "");
   }
 }
 
-export function numeroAleatorio(min, max) {
-  return Math.round(Math.random() * (max - min) + min);
+//---------------------------------------------------------------------------
+//                       GUÍA "CÓMO JUGAR"
+//---------------------------------------------------------------------------
+/** Arranca el bucle que permite mover las barras dentro del menú "Cómo jugar". */
+function iniciarGuia() {
+  estaMostrandoGuia = true;
+  lastTickGuia = 0;
+  idFrameGuia = requestAnimationFrame(movimientoGuia);
 }
 
-/* ------------------ FUNCIONES DEL MENU DEL JUEGO ------------------ */
-var iconosRedesSociales = document.querySelectorAll(".icon");
-iconosRedesSociales.forEach(function (botonRS) {
-  botonRS.addEventListener("click", sonarRedSocial);
-});
+/** Detiene el bucle de la guía. */
+function detenerGuia() {
+  cancelAnimationFrame(idFrameGuia);
+  estaMostrandoGuia = false;
+}
 
-document
-  .querySelector(".boton-un-jugador")
-  .addEventListener("click", unJugador);
-document
-  .querySelector(".boton-multijugador")
-  .addEventListener("click", multijugador);
-document
-  .querySelector(".boton-como-jugar")
-  .addEventListener("click", comoJugar);
-document
-  .querySelector(".boton-opciones")
-  .addEventListener("click", mostrarOpciones);
-document
-  .querySelector(".boton-local")
-  .addEventListener("click", multijugadorLocal);
-document
-  .querySelector(".boton-online")
-  .addEventListener("click", multijugadorOnline);
-document
-  .querySelector(".boton-pantalla-completa")
-  .addEventListener("click", pantallaCompleta);
-document
-  .querySelector(".boton-reintentar")
-  .addEventListener("click", reintentar);
+/**
+ * Un frame de la guía: dibuja la mesa y mueve ambas barras con las entradas.
+ * @param {DOMHighResTimeStamp} time Marca de tiempo de requestAnimationFrame.
+ */
+function movimientoGuia(time) {
+  render.limpiar();
+  render.renderizar();
 
-document.querySelector(".boton-salir").addEventListener("click", salir);
+  const factor = calcularDelta(time, lastTickGuia) / FRAME_60;
+  lastTickGuia = time;
+  procesarEntradaJugadores(factor, true);
 
-var botonesRegresar = document.querySelectorAll(".boton-regresar");
-botonesRegresar.forEach(function (boton) {
-  boton.addEventListener("click", regresar);
-});
+  idFrameGuia = requestAnimationFrame(movimientoGuia);
+}
 
+//---------------------------------------------------------------------------
+//                       MENÚS E INTERFAZ
+//---------------------------------------------------------------------------
+/**
+ * Muestra una sola capa de la interfaz y oculta las demás.
+ * @param {HTMLElement} pantalla Uno de los elementos de {@link PANTALLAS}.
+ */
+function mostrarPantalla(pantalla) {
+  for (const elemento of PANTALLAS) {
+    elemento.style.display = elemento === pantalla ? "flex" : "none";
+  }
+}
+
+/**
+ * Activa un menú y desactiva el que estuviera activo.
+ * @param {HTMLElement} menu Menú a mostrar.
+ * @returns {HTMLElement | null} Menú que estaba activo antes.
+ */
+function activarMenu(menu) {
+  const activo = document.querySelector(".menu.active");
+  activo?.classList.remove("active");
+  menu.classList.add("active");
+  return activo;
+}
+
+/**
+ * Abre un submenú recordando el actual para el botón REGRESAR.
+ * @param {HTMLElement} menu Submenú a mostrar.
+ */
+function mostrarMenu(menu) {
+  menuAnterior = activarMenu(menu);
+  sonido.reproducir(sonido.pressBoton);
+  sincronizarHistorial();
+}
+
+/** Muestra la guía de controles adecuada (escritorio o móvil). */
+function actualizarGuia() {
+  const movil = esMovil();
+  ui.guiaMovil.classList.toggle("guia-activa", movil);
+  ui.guiaDesktop.classList.toggle("guia-activa", !movil);
+}
+
+/** Empieza una partida contra la IA. */
 function unJugador() {
   jugandoSolo = true;
   empezar();
 }
 
-function multijugador() {
-  mostrarMenu(".menu-multijugador");
-  sonido.reproducir(sonido.pressBoton);
-}
-
-function multijugadorOnline() {
-  alert("No diponible aún.");
-}
-
+/** Empieza una partida de dos jugadores en el mismo dispositivo. */
 function multijugadorLocal() {
   jugandoSolo = false;
   empezar();
 }
 
+/** Modo online: aún no implementado. */
+function multijugadorOnline() {
+  alert("No disponible aún.");
+}
+
+/** Abre el menú "Cómo jugar" y permite probar los controles. */
 function comoJugar() {
-  mostrarMenu(".menu-como-jugar");
-  sonido.reproducir(sonido.pressBoton);
-  barra1.setY(render.canvasAlto / 2);
-  barra2.setY(render.canvasAlto / 2);
-  guia = window.requestAnimationFrame(movimientoGuia);
-  estaMostrandoGuia = true;
+  mostrarMenu(ui.menuComoJugar);
+  centrarBarras();
+  iniciarGuia();
 }
 
-function movimientoGuia() {
-  // Renderizamos
-  render.limpiar();
-  render.renderizar();
-  // Para pantallas largas
-  if (teclado.estaPresionando("w") || teclado.estaPresionando("W")) {
-    barra1.mover("arriba");
-  } else if (teclado.estaPresionando("s") || teclado.estaPresionando("S")) {
-    barra1.mover("abajo");
-  }
-  if (teclado.estaPresionando("ArrowUp")) {
-    barra2.mover("arriba");
-  } else if (teclado.estaPresionando("ArrowDown")) {
-    barra2.mover("abajo");
-  }
-  // Para moviles
-  if (touch.estaTocandoIzquierda()) {
-    if (touch.estaTocandoSobre(barra1, "barra1")) {
-      barra1.mover("arriba");
-    } else if (touch.estaTocandoDebajo(barra1, "barra1")) {
-      barra1.mover("abajo");
-    }
-  }
-  if (touch.estaTocandoDerecha()) {
-    if (touch.estaTocandoSobre(barra2, "barra2")) {
-      barra2.mover("arriba");
-    } else if (touch.estaTocandoDebajo(barra2, "barra2")) {
-      barra2.mover("abajo");
-    }
-  }
-  // Llamamos a otro frame
-  guia = window.requestAnimationFrame(movimientoGuia);
-}
-
-function mostrarOpciones() {
-  mostrarMenu(".menu-opciones");
-  sonido.reproducir(sonido.pressBoton);
-}
-
+/** Alterna la pantalla completa y su casilla en el menú de opciones. */
 function pantallaCompleta() {
   if (document.fullscreenElement) {
     document.exitFullscreen();
   } else {
     document.documentElement.requestFullscreen();
   }
-  document.querySelector(".screen").classList.toggle("checked");
+  ui.checkPantallaCompleta.classList.toggle("checked");
   sonido.reproducir(sonido.pressBoton);
 }
 
+/** Reinicia la partida desde la pantalla de Game Over con el mismo modo. */
 function reintentar() {
   setValoresIniciales();
-  document.querySelector(".game-over").style.display = "none";
   empezar();
 }
 
+/** Vuelve al menú principal desde la pantalla de Game Over o de pausa. */
 function salir() {
   setValoresIniciales();
-
-  if (menuActual.classList.contains("active")) {
-    menuActual.classList.remove("active");
-  }
-
-  document.querySelector(".menu-principal").classList.add("active");
-  menuActual = document.querySelector(".menu-principal");
-  document.querySelector(".game-over").style.display = "none";
-  document.querySelector(".interfaz").style.display = "flex";
-
+  // Al salir de la pausa, la mesa aún muestra la partida congelada
+  render.limpiar();
+  render.renderizar();
+  activarMenu(ui.menuPrincipal);
+  mostrarPantalla(ui.interfaz);
   sonido.reproducir(sonido.pressBoton);
+  sincronizarHistorial();
 }
 
+/** Vuelve al menú anterior; si se sale de la guía, la detiene. */
 function regresar() {
   sonido.reproducir(sonido.pressBoton);
-  // Obtener el menú actual y el menú anterior
-  menuActual = document.querySelector(".menu.active");
-  // Ocultar el menú actual
-  menuActual.classList.remove("active");
-  // Mostrar el menú anterior
-  menuAnterior.classList.add("active");
-  // Cancelamos la muestra, reestablecemos valores de las barra y renderizamos
+  activarMenu(menuAnterior);
+  // Al salir de la guía, las barras vuelven al centro
   if (estaMostrandoGuia) {
-    cancelAnimationFrame(guia);
-    barra1.setY(render.canvasAlto / 2);
-    barra2.setY(render.canvasAlto / 2);
-    estaMostrandoGuia = false;
+    detenerGuia();
+    centrarBarras();
     render.limpiar();
     render.renderizar();
   }
+  sincronizarHistorial();
 }
 
-function mostrarMenu(menuClase) {
-  menuActual = document.querySelector(menuClase);
-  menuAnterior = document.querySelector(".active");
-  menuAnterior.classList.remove("active");
-  menuActual.classList.add("active");
+//---------------------------------------------------------------------------
+//                       REGISTRO DE EVENTOS
+//---------------------------------------------------------------------------
+/** Botones de la interfaz y la acción de cada uno. */
+const ACCIONES_BOTONES = {
+  ".boton-un-jugador": unJugador,
+  ".boton-multijugador": () => mostrarMenu(ui.menuMultijugador),
+  ".boton-como-jugar": comoJugar,
+  ".boton-opciones": () => mostrarMenu(ui.menuOpciones),
+  ".boton-local": multijugadorLocal,
+  ".boton-online": multijugadorOnline,
+  ".boton-pantalla-completa": pantallaCompleta,
+  ".boton-continuar": reanudar,
+  ".boton-reintentar": reintentar,
+  ".boton-salir": salir,
+  ".boton-regresar": regresar,
+  ".icon": () => sonido.reproducir(sonido.pressBoton), // redes sociales
+};
+
+for (const [selector, accion] of Object.entries(ACCIONES_BOTONES)) {
+  document
+    .querySelectorAll(selector)
+    .forEach((boton) => boton.addEventListener("click", accion));
 }
 
-function sonarRedSocial() {
-  sonido.reproducir(sonido.pressBoton);
-}
+teclado.alPresionar("Escape", retroceder);
 
-/* ------------ FUNCIONES CUANDO LA PANTALLA CARGA O SE REDIMENSIONA ------------- */
+window.addEventListener("popstate", () => {
+  if (ignorarPopstate) {
+    ignorarPopstate = false;
+    return;
+  }
+  retroceder();
+});
+
+// Al cambiar de pestaña o de app la partida queda en pausa
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) pausar();
+});
 
 window.addEventListener("load", () => {
-  if (window.innerHeight > window.innerWidth) {
-    document.querySelector(".interfaz").style.display = "none";
-    document.querySelector(".aviso-girar-pantalla").style.display = "flex";
+  actualizarGuia();
+  if (esVertical()) {
+    mostrarPantalla(ui.avisoGirar);
   } else {
-    document.querySelector(".aviso-girar-pantalla").style.display = "none";
-    document.querySelector(".interfaz").style.display = "flex";
+    mostrarPantalla(ui.interfaz);
     document.fonts.ready.then(gameStart);
   }
-  if (window.innerWidth < 990) {
-    document
-      .querySelector(".contenedor-guia-desktop")
-      .classList.remove("guia-activa");
-    document
-      .querySelector(".contenedor-guia-movil")
-      .classList.add("guia-activa");
-  } else {
-    document
-      .querySelector(".contenedor-guia-movil")
-      .classList.remove("guia-activa");
-    document
-      .querySelector(".contenedor-guia-desktop")
-      .classList.add("guia-activa");
-  }
+  // Tras una recarga puede quedar la entrada del historial de la sesión anterior
+  sincronizarHistorial();
 });
 
 window.addEventListener("resize", () => {
-  if (window.innerHeight > window.innerWidth) {
+  if (esVertical()) {
     location.reload();
-  } else {
-    document.querySelector(".puntaje-jugando").style.display = "none";
-    document.querySelector(".aviso-girar-pantalla").style.display = "none";
-    document.querySelector(".interfaz").style.display = "flex";
-    if (!document.fullscreenElement) {
-      document.querySelector(".screen").classList.remove("checked");
-    }
-    render.init();
-    setValoresIniciales();
-    render.renderizar();
+    return;
   }
+
+  actualizarGuia();
+  if (!document.fullscreenElement) {
+    ui.checkPantallaCompleta.classList.remove("checked");
+  }
+
+  // Si se cargó en vertical y se acaba de girar, el juego aún no se inicializó
+  if (!juegoIniciado) {
+    mostrarPantalla(ui.interfaz);
+    document.fonts.ready.then(gameStart);
+    return;
+  }
+
+  // Una partida en curso se conserva, reescalada al nuevo tamaño, y queda en
+  // pausa (p. ej. al salir de pantalla completa con Escape o con "atrás")
+  const partida = render.estaJugando ? capturarPartida() : null;
+  render.init();
+  setValoresIniciales();
+  if (partida) {
+    restaurarPartida(partida);
+    pausar();
+    return;
+  }
+
+  mostrarPantalla(ui.interfaz);
+  render.renderizar();
+  // setValoresIniciales() detiene la guía: se reanuda si su menú sigue abierto
+  if (ui.menuComoJugar.classList.contains("active")) {
+    iniciarGuia();
+  }
+  sincronizarHistorial(); // si se estaba en el Game Over, ahora es el menú principal
 });

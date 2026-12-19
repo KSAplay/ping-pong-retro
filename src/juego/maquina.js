@@ -1,91 +1,60 @@
-import { numeroAleatorio } from "../main.js";
+//---------------------------------------------------------------------------
+//                              IMPORTS
+//---------------------------------------------------------------------------
+import { numeroAleatorio } from "../utils.js";
 import { canvasAncho } from "../sistema/render.js";
-import { barra1, barra2, pelota } from "../juego/objetos.js";
+import { barra2, pelota } from "./objetos.js";
 
-var dificultadBarra1 = 0,
-  dificultadBarra2 = 0;
-export var sinDificultad = false;
+//---------------------------------------------------------------------------
+//                                ESTADO
+//---------------------------------------------------------------------------
+/**
+ * Margen de error (px) de la IA: cuanto mayor, más lejos del centro de la
+ * barra acepta la pelota antes de moverse, y más fácil es ganarle.
+ */
+let dificultadBarra2 = 0;
 
-export function moverBarra2() {
-  if (pelota.getX() < canvasAncho * 0.51 && !sinDificultad) {
+//---------------------------------------------------------------------------
+//                         FUNCIONES EXPORTADAS
+//---------------------------------------------------------------------------
+/**
+ * Mueve la barra 2 (IA) hacia la altura en la que se predice que llegará la pelota.
+ * Solo reacciona cuando la pelota va hacia ella y ya cruzó la mitad de la mesa.
+ * @param {number} [factor=1] Factor de tiempo del frame (1 = 60 fps).
+ */
+export function moverBarra2(factor = 1) {
+  // Mientras la pelota está en el campo rival se sortea un nuevo margen de error
+  if (pelota.getX() < canvasAncho * 0.51) {
     dificultadBarra2 = (numeroAleatorio(0, 3) * barra2.getLargo()) / 4;
   }
 
-  if (pelota.getDireccionX() === "derecha" && pelota.getX() > canvasAncho / 2) {
-    if (pelota.getDireccionY() === "arriba") {
-      if (
-        predecirPelotaEnY() >
-        barra2.getY() + barra2.getLargo() / 2 + dificultadBarra2
-      ) {
-        barra2.mover("abajo");
-      } else if (
-        predecirPelotaEnY() <
-        barra2.getY() - barra2.getLargo() / 2 - dificultadBarra2
-      ) {
-        barra2.mover("arriba");
-      }
-    } else {
-      if (
-        predecirPelotaEnY() >
-        barra2.getY() + barra2.getLargo() / 2 + dificultadBarra2
-      ) {
-        barra2.mover("abajo");
-      } else if (
-        predecirPelotaEnY() <
-        barra2.getY() - barra2.getLargo() / 2 - dificultadBarra2
-      ) {
-        barra2.mover("arriba");
-      }
-    }
+  if (pelota.getDireccionX() !== "derecha" || pelota.getX() <= canvasAncho / 2) {
+    return;
+  }
+
+  const objetivoY = predecirPelotaEnY();
+  const margen = barra2.getLargo() / 2 + dificultadBarra2;
+
+  if (objetivoY > barra2.getY() + margen) {
+    barra2.mover("abajo", factor);
+  } else if (objetivoY < barra2.getY() - margen) {
+    barra2.mover("arriba", factor);
   }
 }
 
+//---------------------------------------------------------------------------
+//                          FUNCIONES INTERNAS
+//---------------------------------------------------------------------------
+/**
+ * Predice la altura a la que la pelota llegará al lado derecho de la mesa.
+ * No tiene en cuenta los rebotes en los bordes (parte de la "torpeza" de la IA).
+ * @returns {number} Coordenada Y estimada.
+ */
 function predecirPelotaEnY() {
-  let vecesX =
-    pelota.getDireccionX() === "derecha"
-      ? (canvasAncho - pelota.getX()) / pelota.getVelocidadX()
-      : pelota.getX() / pelota.getVelocidadX();
-  let distanciaY = pelota.getVelocidadY() * vecesX;
-  let posY =
-    pelota.getDireccionY() === "arriba"
-      ? pelota.getY() - distanciaY
-      : pelota.getY() + distanciaY;
-  return posY;
-}
-
-function moverBarra1() {
-  if (pelota.getX() > canvasAncho * 0.51 && !sinDificultad) {
-    dificultadBarra1 = (numeroAleatorio(0, 4) * barra1.getLargo()) / 4;
-  }
-
-  if (
-    pelota.getDireccionX() === "izquierda" &&
-    pelota.getX() < canvasAncho / 2
-  ) {
-    if (pelota.getDireccionY() === "arriba") {
-      if (
-        predecirPelotaEnY() >
-        barra1.getY() + barra1.getLargo() / 2 + dificultadBarra1
-      ) {
-        barra1.mover("abajo");
-      } else if (
-        predecirPelotaEnY() <
-        barra1.getY() - barra1.getLargo() / 2 - dificultadBarra1
-      ) {
-        barra1.mover("arriba");
-      }
-    } else {
-      if (
-        predecirPelotaEnY() >
-        barra1.getY() + barra1.getLargo() / 2 + dificultadBarra1
-      ) {
-        barra1.mover("abajo");
-      } else if (
-        predecirPelotaEnY() <
-        barra1.getY() - barra1.getLargo() / 2 - dificultadBarra1
-      ) {
-        barra1.mover("arriba");
-      }
-    }
-  }
+  const tiempoHastaBorde =
+    (canvasAncho - pelota.getX()) / pelota.getVelocidadX();
+  const distanciaY = pelota.getVelocidadY() * tiempoHastaBorde;
+  return pelota.getDireccionY() === "arriba"
+    ? pelota.getY() - distanciaY
+    : pelota.getY() + distanciaY;
 }

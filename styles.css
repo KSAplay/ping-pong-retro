@@ -14,6 +14,7 @@ html,
 body {
   height: 100%;
   overflow: hidden;
+  touch-action: none; /* sin zoom por doble toque, scroll ni pull-to-refresh */
   background-color: black;
   font-family: "ArcadeClassic";
   -webkit-touch-callout: none;
@@ -93,6 +94,26 @@ main {
 .ganador {
   margin-bottom: 5%;
   font-size: 35px;
+}
+
+/* Recuadro negro con borde blanco sobre la partida congelada */
+.pausa {
+  position: absolute;
+  display: none;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  z-index: 10;
+  font-size: 20px;
+  color: white;
+  background-color: black;
+  border: 4px solid white;
+  padding: 15px 50px;
+}
+
+.titulo-pausa {
+  font-size: 45px;
+  margin-bottom: 10px;
 }
 
 .puntaje-final {
@@ -306,6 +327,17 @@ footer {
   .ganador {
     margin-bottom: 80px;
     font-size: 50px;
+  }
+
+  .pausa {
+    font-size: 30px;
+    border-width: 6px;
+    padding: 30px 90px;
+  }
+
+  .titulo-pausa {
+    font-size: 65px;
+    margin-bottom: 25px;
   }
 
   .puntaje-final {
