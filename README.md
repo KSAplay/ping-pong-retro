@@ -52,9 +52,9 @@ La barra se mueve hacia donde está el dedo. <kbd>Esc</kbd> (o "atrás" en el m�
 
 ## Cómo jugar online
 
-1. Entra en **MULTIJUGADOR → ONLINE → CREAR SALA**. Aparece un código de 4 letras.
+1. Entra en **MULTIJUGADOR → EN LÍNEA → CREAR SALA**. Aparece un código de 4 letras.
 2. Pásale el código a tu amigo, o pulsa **COMPARTIR ENLACE** para enviarle un enlace directo.
-3. Tu amigo entra en **ONLINE → UNIRSE**, escribe el código y pulsa **CONECTAR** (o abre el enlace).
+3. Tu amigo entra en **EN LÍNEA → UNIRSE**, escribe el código y pulsa **CONECTAR** (o abre el enlace).
 4. La partida empieza sola. Quien crea la sala juega a la izquierda.
 
 Reglas del modo online:

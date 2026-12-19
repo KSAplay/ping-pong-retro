@@ -15,6 +15,8 @@ export const TEXTOS = {
     menu: {
       jugar: "JUGAR",
       multijugador: "MULTIJUGADOR",
+      // Sin tilde: la fuente arcade no la tiene
+      enLinea: "EN   LINEA",
       comoJugar: "COMO   JUGAR",
       opciones: "OPCIONES",
       salir: "SALIR",
@@ -93,6 +95,7 @@ export const TEXTOS = {
     menu: {
       jugar: "PLAY",
       multijugador: "MULTIPLAYER",
+      enLinea: "ONLINE",
       comoJugar: "HOW   TO   PLAY",
       opciones: "OPTIONS",
       salir: "EXIT",
