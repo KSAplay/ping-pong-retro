@@ -1,0 +1,357 @@
+//---------------------------------------------------------------------------
+//                              IMPORTS
+//---------------------------------------------------------------------------
+import { SEGUNDO } from "../utils.js";
+
+//---------------------------------------------------------------------------
+//                              CONSTANTES
+//---------------------------------------------------------------------------
+/**
+ * PeerJS con versión fijada. Se importa solo al entrar en el modo online, así
+ * el resto del juego no depende de este CDN.
+ */
+const URL_PEERJS = "https://esm.sh/peerjs@1.5.5";
+/** Prefijo de los IDs en el servidor público de PeerJS, para no chocar con otras apps. */
+const PREFIJO_SALA = "ksaplay-pingpong-";
+/** Letras posibles del código de sala (sin I ni O, que se confunden con 1 y 0). */
+const LETRAS_CODIGO = "ABCDEFGHJKLMNPQRSTUVWXYZ";
+/** Cantidad de letras del código de sala. */
+export const LARGO_CODIGO = 4;
+/** Parámetro de la URL con el que un enlace de invitación lleva el código. */
+export const PARAMETRO_SALA = "sala";
+/** Intentos de crear una sala si el código sorteado ya está en uso. */
+const INTENTOS_CREAR_SALA = 5;
+/** Cada cuánto se envía un latido para que el rival sepa que seguimos conectados. */
+const INTERVALO_LATIDO = SEGUNDO;
+/** Silencio máximo del rival antes de darlo por desconectado. */
+const TIEMPO_SIN_RESPUESTA = 5 * SEGUNDO;
+/**
+ * Silencio tolerado mientras alguno de los dos tiene el juego en segundo plano:
+ * el navegador puede frenar sus temporizadores y retrasar los latidos.
+ */
+const TIEMPO_SIN_RESPUESTA_AUSENTE = 60 * SEGUNDO;
+/** Tiempo máximo para conectar con el servidor o con la sala. */
+const TIEMPO_CONEXION = 10 * SEGUNDO;
+/** Margen para que el aviso de cierre llegue al rival antes de destruir el peer. */
+const RETRASO_DESTRUIR = SEGUNDO / 2;
+/** Opciones de la conexión de datos: mensajes ordenados, sin pérdidas, en JSON. */
+const OPCIONES_CONEXION = { reliable: true, serialization: "json" };
+const LATIDO = { tipo: "latido" };
+
+/** Texto (para la interfaz) de cada tipo de error de PeerJS. */
+const MENSAJES_ERROR = {
+  "peer-unavailable": "SALA   NO   ENCONTRADA",
+  "browser-incompatible": "NAVEGADOR   NO   COMPATIBLE",
+  "unavailable-id": "NO   SE   PUDO   CREAR   LA   SALA",
+};
+const ERROR_SIN_CONEXION = "SIN   CONEXION";
+const ERROR_TIEMPO_AGOTADO = "TIEMPO   AGOTADO";
+
+//---------------------------------------------------------------------------
+//                                ESTADO
+//---------------------------------------------------------------------------
+/** Clase `Peer` de PeerJS, una vez cargada. */
+let ClasePeer = null;
+/** Peer propio (registrado en el servidor de PeerJS), o `null` si no hay ninguno. */
+let peer = null;
+/** Conexión de datos abierta con el rival, o `null`. */
+let conexion = null;
+let idLatido;
+/** Marca de tiempo del último mensaje recibido del rival. */
+let ultimoMensaje = 0;
+let toleranciaSilencio = TIEMPO_SIN_RESPUESTA;
+/**
+ * Aumenta en cada {@link cerrar}: una sala o conexión que termina de abrirse
+ * después (el usuario canceló mientras esperaba) se descarta.
+ */
+let generacion = 0;
+
+let alConectarCallback = () => {};
+let alRecibirCallback = () => {};
+let alDesconectarCallback = () => {};
+
+//---------------------------------------------------------------------------
+//                         FUNCIONES EXPORTADAS
+//---------------------------------------------------------------------------
+/**
+ * Registra la sala con un código nuevo y queda esperando a un rival; cuando
+ * se conecta se llama al callback de {@link alConectar}.
+ * @returns {Promise<string>} Código de la sala.
+ * @throws {Error} Con un mensaje listo para mostrar en la interfaz.
+ */
+export async function crearSala() {
+  cerrar();
+  const propia = generacion;
+  await cargarPeerJS();
+
+  let peerSala;
+  for (let intento = 1; !peerSala; intento++) {
+    try {
+      peerSala = await abrirPeer(propia, PREFIJO_SALA + generarCodigo());
+    } catch (error) {
+      if (error.tipo !== "unavailable-id" || intento === INTENTOS_CREAR_SALA) {
+        throw error;
+      }
+    }
+  }
+  peer = peerSala;
+
+  peerSala.on("connection", (nueva) => {
+    // La sala es para dos: cualquier conexión extra se rechaza
+    if (conexion || peer !== peerSala) {
+      nueva.close();
+      return;
+    }
+    nueva.on("open", () => {
+      prepararConexion(nueva);
+      alConectarCallback();
+    });
+  });
+  // Si se pierde el servidor mientras se espera, sin él no llegarían rivales
+  peerSala.on("disconnected", () => {
+    if (peer === peerSala && !conexion) peerSala.reconnect();
+  });
+
+  return peer.id.slice(PREFIJO_SALA.length);
+}
+
+/**
+ * Se conecta a la sala de otro jugador.
+ * @param {string} codigo Código de la sala (ya normalizado).
+ * @returns {Promise<void>} Se resuelve cuando la conexión está abierta.
+ * @throws {Error} Con un mensaje listo para mostrar en la interfaz.
+ */
+export async function unirseSala(codigo) {
+  cerrar();
+  const propia = generacion;
+  await cargarPeerJS();
+  const peerPropio = await abrirPeer(propia);
+  peer = peerPropio;
+
+  const nueva = peerPropio.connect(PREFIJO_SALA + codigo, OPCIONES_CONEXION);
+  try {
+    await conLimiteDeTiempo(
+      new Promise((resolver, rechazar) => {
+        nueva.on("open", resolver);
+        // "peer-unavailable" (sala inexistente) llega por el peer, no por la conexión
+        peerPropio.on("error", (error) => rechazar(crearError(error.type)));
+      })
+    );
+    comprobarVigente(propia);
+  } catch (error) {
+    if (peer === peerPropio) cerrar();
+    throw error;
+  }
+  prepararConexion(nueva);
+}
+
+/**
+ * Envía un mensaje al rival, si hay conexión.
+ * @param {Object} mensaje Objeto serializable a JSON con una propiedad `tipo`.
+ */
+export function enviar(mensaje) {
+  if (conexion?.open) conexion.send(mensaje);
+}
+
+/**
+ * Cierra la conexión y la sala sin avisar a {@link alDesconectar}.
+ */
+export function cerrar() {
+  generacion++;
+  clearInterval(idLatido);
+  toleranciaSilencio = TIEMPO_SIN_RESPUESTA;
+  // `flush` envía lo pendiente y un aviso de cierre: el rival nota la salida al instante
+  conexion?.close({ flush: true });
+  conexion = null;
+  if (peer) {
+    const peerViejo = peer;
+    peer = null;
+    setTimeout(() => peerViejo.destroy(), RETRASO_DESTRUIR);
+  }
+}
+
+/**
+ * @returns {boolean} `true` si hay una sala creada, una conexión en curso o abierta.
+ */
+export function estaActiva() {
+  return peer !== null;
+}
+
+/**
+ * Amplía el silencio tolerado mientras alguno tiene el juego en segundo plano.
+ * Al cambiar, vuelve a contar desde ahora: al regresar de segundo plano los
+ * mensajes del rival pueden no haberse procesado todavía.
+ * @param {boolean} ausente `true` si alguno de los dos está ausente.
+ */
+export function setRivalesAusentes(ausente) {
+  toleranciaSilencio = ausente
+    ? TIEMPO_SIN_RESPUESTA_AUSENTE
+    : TIEMPO_SIN_RESPUESTA;
+  ultimoMensaje = performance.now();
+}
+
+/**
+ * Convierte lo que escribió el usuario en un código de sala válido.
+ * @param {string} texto Texto escrito o recibido en el enlace.
+ * @returns {string | null} Código en mayúsculas, o `null` si no es válido.
+ */
+export function normalizarCodigo(texto) {
+  const codigo = texto.trim().toUpperCase();
+  const valido =
+    codigo.length === LARGO_CODIGO &&
+    [...codigo].every((letra) => LETRAS_CODIGO.includes(letra));
+  return valido ? codigo : null;
+}
+
+/**
+ * Enlace de invitación que abre el juego y se une directamente a la sala.
+ * @param {string} codigo Código de la sala.
+ * @returns {string}
+ */
+export function enlaceSala(codigo) {
+  const url = new URL(location.pathname, location.origin);
+  url.searchParams.set(PARAMETRO_SALA, codigo);
+  return url.href;
+}
+
+/**
+ * Registra la función que se llama cuando un rival entra en la sala creada.
+ * @param {() => void} callback
+ */
+export function alConectar(callback) {
+  alConectarCallback = callback;
+}
+
+/**
+ * Registra la función que recibe cada mensaje del rival (los latidos no llegan).
+ * @param {(mensaje: Object) => void} callback
+ */
+export function alRecibir(callback) {
+  alRecibirCallback = callback;
+}
+
+/**
+ * Registra la función que se llama cuando se pierde la conexión con el rival.
+ * @param {() => void} callback
+ */
+export function alDesconectar(callback) {
+  alDesconectarCallback = callback;
+}
+
+//---------------------------------------------------------------------------
+//                          FUNCIONES INTERNAS
+//---------------------------------------------------------------------------
+/** Importa PeerJS la primera vez que se necesita. */
+async function cargarPeerJS() {
+  if (ClasePeer) return;
+  try {
+    ({ Peer: ClasePeer } = await import(URL_PEERJS));
+  } catch {
+    throw crearError();
+  }
+}
+
+/**
+ * Registra un peer en el servidor de PeerJS.
+ * @param {number} propia {@link generacion} de la operación que lo pide.
+ * @param {string} [id] ID pedido; sin él, el servidor asigna uno al azar.
+ * @returns {Promise<Object>} El peer, ya abierto.
+ */
+async function abrirPeer(propia, id) {
+  comprobarVigente(propia);
+  const nuevo = new ClasePeer(id);
+  try {
+    await conLimiteDeTiempo(
+      new Promise((resolver, rechazar) => {
+        nuevo.on("open", resolver);
+        nuevo.on("error", (error) => rechazar(crearError(error.type)));
+      })
+    );
+    comprobarVigente(propia);
+    return nuevo;
+  } catch (error) {
+    nuevo.destroy();
+    throw error;
+  }
+}
+
+/**
+ * Lanza un error si desde que empezó la operación se llamó a {@link cerrar}.
+ * @param {number} propia {@link generacion} al empezar la operación.
+ */
+function comprobarVigente(propia) {
+  if (propia !== generacion) throw crearError("cancelada");
+}
+
+/**
+ * Deja lista una conexión abierta: mensajes, cierre y latidos.
+ * @param {Object} nueva `DataConnection` de PeerJS ya abierta.
+ */
+function prepararConexion(nueva) {
+  conexion = nueva;
+  ultimoMensaje = performance.now();
+
+  nueva.on("data", (mensaje) => {
+    ultimoMensaje = performance.now();
+    if (mensaje?.tipo !== LATIDO.tipo) alRecibirCallback(mensaje);
+  });
+  nueva.on("close", () => perderConexion(nueva));
+  nueva.on("error", () => perderConexion(nueva));
+
+  idLatido = setInterval(() => {
+    enviar(LATIDO);
+    if (performance.now() - ultimoMensaje > toleranciaSilencio) {
+      perderConexion(nueva);
+    }
+  }, INTERVALO_LATIDO);
+}
+
+/**
+ * Cierra todo y avisa, salvo que esa conexión ya no sea la actual (p. ej. un
+ * `close` que llega después de un {@link cerrar} propio).
+ * @param {Object} afectada Conexión que falló.
+ */
+function perderConexion(afectada) {
+  if (afectada !== conexion) return;
+  cerrar();
+  alDesconectarCallback();
+}
+
+/**
+ * Rechaza la promesa si no se resuelve en {@link TIEMPO_CONEXION}.
+ * @template T
+ * @param {Promise<T>} promesa
+ * @returns {Promise<T>}
+ */
+function conLimiteDeTiempo(promesa) {
+  let idEspera;
+  const espera = new Promise((_, rechazar) => {
+    idEspera = setTimeout(
+      () => rechazar(crearError("tiempo")),
+      TIEMPO_CONEXION
+    );
+  });
+  return Promise.race([promesa, espera]).finally(() => clearTimeout(idEspera));
+}
+
+/**
+ * Crea un error con el texto que se mostrará en la interfaz.
+ * @param {string} [tipo] Tipo de error de PeerJS, o "tiempo".
+ * @returns {Error & { tipo?: string }}
+ */
+function crearError(tipo) {
+  const texto =
+    tipo === "tiempo"
+      ? ERROR_TIEMPO_AGOTADO
+      : MENSAJES_ERROR[tipo] ?? ERROR_SIN_CONEXION;
+  return Object.assign(new Error(texto), { tipo });
+}
+
+/** @returns {string} Código de sala al azar. */
+function generarCodigo() {
+  let codigo = "";
+  for (let i = 0; i < LARGO_CODIGO; i++) {
+    codigo += LETRAS_CODIGO[Math.floor(Math.random() * LETRAS_CODIGO.length)];
+  }
+  return codigo;
+}

@@ -5,7 +5,9 @@ import * as sonido from "./sistema/sonido.js";
 import * as teclado from "./entradas/teclado.js";
 import * as touch from "./entradas/touch.js";
 import * as render from "./sistema/render.js";
+import * as red from "./sistema/red.js";
 import * as barraIA from "./juego/maquina.js";
+import * as votacion from "./juego/votacion.js";
 import { barra1, barra2, pelota } from "./juego/objetos.js";
 import { SEGUNDO, numeroAleatorio, esMovil, esVertical } from "./utils.js";
 
@@ -29,6 +31,30 @@ const ESCALA_MOVIL_BARRA = 0.8;
 const MITAD_BORDE = render.grosorBorde / 2;
 /** Clave con la que se marca en `history.state` la entrada propia del juego. */
 const CLAVE_HISTORIAL = "pingPong";
+/** Versión del protocolo online: con versiones distintas no se puede jugar. */
+const VERSION_PROTOCOLO = 1;
+/** Tiempo que se muestra, al empezar una partida online, qué barra es la propia. */
+const DURACION_AVISO_LADO = 3 * SEGUNDO;
+
+/**
+ * Textos del modo online. Con triple espacio entre palabras porque el espacio
+ * de la fuente arcade es muy estrecho.
+ */
+const TEXTOS = {
+  creandoSala: "CREANDO   SALA...",
+  esperandoRival: "ESPERANDO   RIVAL...",
+  enlaceCopiado: "ENLACE   COPIADO.   ESPERANDO   RIVAL...",
+  conectando: "CONECTANDO...",
+  codigoInvalido: `ESCRIBE   LAS   ${red.LARGO_CODIGO}   LETRAS`,
+  rivalAusente: "ESPERANDO   AL   RIVAL",
+  rivalSalio: "EL   RIVAL   SALIO",
+  conexionPerdida: "CONEXION   PERDIDA",
+  versionDistinta: "EL   RIVAL   USA   OTRA   VERSION",
+  ladoPropio: "TU   BARRA   ES   LA   ",
+  // `.ganador` colapsa los espacios normales: se separan con espacios de no separación
+  ganaste: "Tu\u00A0\u00A0\u00A0ganas\u00A0\u00A0!",
+  perdiste: "Rival\u00A0\u00A0\u00A0gana\u00A0\u00A0!",
+};
 
 /** Elementos del DOM que el juego manipula. */
 const ui = {
@@ -40,11 +66,21 @@ const ui = {
   ganador: document.querySelector(".ganador"),
   menuPrincipal: document.querySelector(".menu-principal"),
   menuMultijugador: document.querySelector(".menu-multijugador"),
+  menuOnline: document.querySelector(".menu-online"),
+  menuCrearSala: document.querySelector(".menu-crear-sala"),
+  menuUnirse: document.querySelector(".menu-unirse"),
   menuComoJugar: document.querySelector(".menu-como-jugar"),
   menuOpciones: document.querySelector(".menu-opciones"),
   guiaDesktop: document.querySelector(".contenedor-guia-desktop"),
   guiaMovil: document.querySelector(".contenedor-guia-movil"),
   checkPantallaCompleta: document.querySelector(".screen"),
+  mensajeOnline: document.querySelector(".mensaje-online"),
+  codigoSala: document.querySelector(".codigo-sala"),
+  estadoCrearSala: document.querySelector(".estado-crear-sala"),
+  botonCompartir: document.querySelector(".boton-compartir"),
+  campoCodigo: document.querySelector(".campo-codigo"),
+  estadoUnirse: document.querySelector(".estado-unirse"),
+  avisoOnline: document.querySelector(".aviso-online"),
 };
 
 /** Capas superpuestas al canvas; solo una se muestra a la vez. */
@@ -56,10 +92,24 @@ const PANTALLAS = [
   ui.pausa,
 ];
 
+/** Menús donde se espera o se busca rival: al salir de ellos se cierra la conexión. */
+const MENUS_SALA = [ui.menuCrearSala, ui.menuUnirse];
+
+/**
+ * Sonidos de la física de la partida, por nombre: el anfitrión los envía al
+ * invitado con cada estado.
+ */
+const SONIDOS_PARTIDA = {
+  reboteBorde: sonido.reboteBorde,
+  reboteBarra: sonido.reboteBarra,
+  punto: sonido.punto,
+};
+
 /**
  * @typedef {Object} Jugador
  * @property {typeof barra1} barra Barra que controla.
  * @property {string} nombre Nombre mostrado al ganar.
+ * @property {string} lado Lado de la mesa, como se muestra en el aviso online.
  * @property {number} puntaje Puntos en la partida actual.
  * @property {HTMLElement} marcador Marcador durante la partida.
  * @property {HTMLElement} marcadorFinal Marcador de la pantalla de Game Over.
@@ -75,6 +125,7 @@ const jugadores = [
   {
     barra: barra1,
     nombre: "Jugador 1",
+    lado: "IZQUIERDA",
     puntaje: 0,
     marcador: document.querySelector(".puntaje-1"),
     marcadorFinal: document.querySelector(".puntaje-final-1"),
@@ -87,6 +138,7 @@ const jugadores = [
   {
     barra: barra2,
     nombre: "Jugador 2",
+    lado: "DERECHA",
     puntaje: 0,
     marcador: document.querySelector(".puntaje-2"),
     marcadorFinal: document.querySelector(".puntaje-final-2"),
@@ -101,7 +153,8 @@ const [jugador1, jugador2] = jugadores;
 
 /**
  * Foto de una partida en proporciones del canvas, para conservarla al
- * redimensionar. Las velocidades de la pelota escalan con el ancho.
+ * redimensionar y para enviarla al invitado (cuya pantalla puede medir
+ * distinto). Las velocidades de la pelota escalan con el ancho.
  * @typedef {Object} EstadoPartida
  * @property {number} pelotaX X de la pelota / ancho.
  * @property {number} pelotaY Y de la pelota / alto.
@@ -113,21 +166,103 @@ const [jugador1, jugador2] = jugadores;
  * @property {number[]} puntajes Puntaje de cada jugador.
  */
 
+/**
+ * Acciones de la partida que en el modo online se votan. `permitida` indica si
+ * el estado actual admite ejecutarla (el anfitrión lo comprueba al haber acuerdo).
+ * @type {Record<votacion.AccionVotable, { ejecutar: () => void, permitida: () => boolean }>}
+ */
+const ACCIONES_PARTIDA = {
+  pausa: {
+    ejecutar: () => {
+      pausar();
+      sonido.reproducir(sonido.pressBoton);
+    },
+    permitida: () => render.estaJugando && !estaPausado,
+  },
+  continuar: {
+    ejecutar: reanudar,
+    permitida: () => estaPausado,
+  },
+  reiniciar: {
+    ejecutar: reintentar,
+    permitida: () => estaPausado || enGameOver,
+  },
+};
+
+/**
+ * Respuesta a cada tipo de mensaje del rival.
+ * @type {Record<string, (mensaje: Object) => void>}
+ */
+const MANEJADORES_MENSAJES = {
+  hola: ({ version, ausente }) => {
+    if (version !== VERSION_PROTOCOLO) {
+      terminarOnline(TEXTOS.versionDistinta);
+      return;
+    }
+    rivalAusente = ausente;
+    actualizarAusencias();
+  },
+  // Anfitrión → invitado, cada frame
+  estado: (estado) => {
+    if (!render.estaJugando) return;
+    restaurarPartida(estado, [jugador1]); // la barra propia se mueve en local
+    estado.sonidos.forEach((nombre) =>
+      sonido.reproducir(SONIDOS_PARTIDA[nombre])
+    );
+  },
+  // Invitado → anfitrión, cuando mueve su barra
+  barra: ({ y }) => {
+    if (modo === "anfitrion") barra2.setY(y * render.canvasAlto);
+  },
+  voto: ({ accion, valor }) => {
+    votacion.recibirVoto(accion, valor);
+    comprobarAcuerdo();
+    actualizarAviso();
+  },
+  // Anfitrión → invitado: los dos votaron y la acción se ejecuta
+  accion: ({ accion }) => ejecutarAccion(accion),
+  fin: ({ ganador }) => gameOver(jugadores[ganador]),
+  ausente: ({ valor }) => {
+    rivalAusente = valor;
+    actualizarAusencias();
+  },
+  salir: () => terminarOnline(TEXTOS.rivalSalio),
+};
+
 //---------------------------------------------------------------------------
 //                               ESTADO
 //---------------------------------------------------------------------------
+/**
+ * Cómo se juega la partida: contra la IA, dos en el mismo dispositivo, u
+ * online como anfitrión (jugador 1, simula la física) o invitado (jugador 2).
+ * @typedef {"ia" | "local" | "anfitrion" | "invitado"} ModoJuego
+ */
+/** @type {ModoJuego} */
+let modo = "local";
 let juegoIniciado = false; // gameStart() ya se ejecutó
-let jugandoSolo = false; // la barra 2 la controla la IA
-let idFrameJuego; // id de requestAnimationFrame del gameLoop
+let idFrameJuego; // id de requestAnimationFrame del bucle de la partida
 let idFrameGuia; // id de requestAnimationFrame de la guía "Cómo jugar"
 let estaMostrandoGuia = false;
 let estaPausado = false;
+let enGameOver = false;
 let ignorarPopstate = false; // el próximo popstate lo provocó history.back() propio
 let lastTick = 0; // marca de tiempo del frame anterior del juego
 let lastTickGuia = 0; // marca de tiempo del frame anterior de la guía
-let menuAnterior; // menú al que vuelve el botón REGRESAR
+/** Menús abiertos antes del actual, para el botón REGRESAR. @type {HTMLElement[]} */
+const pilaMenus = [];
 // Rango de velocidad (px/ms) que toma la pelota al golpear una barra
 let minVelocidadX, maxVelocidadX, minVelocidadY, maxVelocidadY;
+
+// --- Online ---
+/** Sonidos de este frame que el anfitrión enviará con el próximo estado. @type {string[]} */
+const sonidosPendientes = [];
+/** El jugador tiene el juego en segundo plano o la pantalla en vertical. */
+let estoyAusente = false;
+let rivalAusente = false;
+/** Última Y (proporción del alto) de la barra propia enviada por el invitado. */
+let ultimaYEnviada = null;
+let avisoLadoVisible = false;
+let idAvisoLado;
 
 //---------------------------------------------------------------------------
 //                       FUNCIÓN INICIAL DEL JUEGO
@@ -146,14 +281,16 @@ function gameStart() {
   setValoresIniciales();
   render.limpiar();
   render.renderizar();
+  unirseDesdeEnlace();
 }
 
 //---------------------------------------------------------------------------
-//                       FUNCIÓN BUCLE DEL JUEGO
+//                       FUNCIONES BUCLE DEL JUEGO
 //---------------------------------------------------------------------------
 /**
  * Un frame de la partida: dibuja, mueve pelota y barras, resuelve colisiones
- * y puntos, y programa el siguiente frame mientras nadie haya ganado.
+ * y puntos, y programa el siguiente frame mientras nadie haya ganado. Online,
+ * solo lo ejecuta el anfitrión, que envía el resultado al invitado.
  * @param {DOMHighResTimeStamp} time Marca de tiempo de requestAnimationFrame.
  */
 function gameLoop(time) {
@@ -164,17 +301,39 @@ function gameLoop(time) {
   lastTick = time;
 
   moverPelota(timeDelta);
-  procesarEntradaJugadores(timeDelta / FRAME_60, !jugandoSolo);
+  procesarEntradaJugadores(timeDelta / FRAME_60, modo);
   rebotarEnBordes();
   jugadores.forEach(rebotarEnBarra);
   comprobarPuntos();
 
   const ganador = jugadores.find((j) => j.puntaje === META_PUNTAJE);
+  if (modo === "anfitrion") enviarEstado(ganador);
   if (ganador) {
     gameOver(ganador);
   } else {
     idFrameJuego = requestAnimationFrame(gameLoop);
   }
+}
+
+/**
+ * Un frame del invitado: dibuja, mueve su barra en local (para que responda
+ * sin retraso) y la envía. La pelota se predice hasta que llega el siguiente
+ * estado del anfitrión, que es quien decide golpes y puntos.
+ * @param {DOMHighResTimeStamp} time Marca de tiempo de requestAnimationFrame.
+ */
+function bucleInvitado(time) {
+  render.limpiar();
+  render.renderizar();
+
+  const timeDelta = calcularDelta(time, lastTick);
+  lastTick = time;
+
+  moverPelota(timeDelta);
+  rebotarEnBordes();
+  procesarEntradaJugadores(timeDelta / FRAME_60, modo);
+  enviarBarra();
+
+  idFrameJuego = requestAnimationFrame(bucleInvitado);
 }
 
 //---------------------------------------------------------------------------
@@ -187,14 +346,17 @@ function gameLoop(time) {
 function gameOver(ganador) {
   cancelAnimationFrame(idFrameJuego);
   render.setJugando(false);
+  enGameOver = true;
+  votacion.limpiar();
   centrarBarras();
   render.limpiar();
   render.renderizar();
 
   jugadores.forEach((j) => (j.marcadorFinal.textContent = j.puntaje));
-  ui.ganador.textContent = ganador.nombre + "   gana  !";
+  ui.ganador.textContent = textoGanador(ganador);
   mostrarPantalla(ui.gameOver);
   sonido.reproducir(sonido.terminarJuego);
+  actualizarAviso();
 }
 
 //---------------------------------------------------------------------------
@@ -204,9 +366,24 @@ function gameOver(ganador) {
 function empezar() {
   render.setJugando(true);
   mostrarPantalla(ui.puntajeJugando);
-  idFrameJuego = requestAnimationFrame(gameLoop);
+  sincronizarBucle();
   sonido.reproducir(sonido.iniciarJuego);
+  if (esOnline()) mostrarAvisoLado();
   sincronizarHistorial();
+}
+
+/**
+ * Arranca o detiene el bucle de la partida según el estado: corre mientras
+ * haya partida, sin pausa y (online) con los dos jugadores presentes.
+ */
+function sincronizarBucle() {
+  cancelAnimationFrame(idFrameJuego);
+  if (render.estaJugando && !estaPausado && !hayAusentes()) {
+    lastTick = 0; // el primer frame no simula el tiempo que estuvo detenido
+    idFrameJuego = requestAnimationFrame(
+      modo === "invitado" ? bucleInvitado : gameLoop
+    );
+  }
 }
 
 /**
@@ -217,7 +394,10 @@ function setValoresIniciales() {
   cancelAnimationFrame(idFrameJuego);
   detenerGuia();
   estaPausado = false;
+  enGameOver = false;
   lastTick = 0;
+  ultimaYEnviada = null;
+  sonidosPendientes.length = 0;
   render.setJugando(false);
 
   jugadores.forEach((j) => {
@@ -225,6 +405,24 @@ function setValoresIniciales() {
     j.marcador.textContent = 0;
   });
 
+  ajustarDimensiones();
+  centrarBarras();
+
+  const ancho = render.canvasAncho;
+  pelota.setX(ancho / 2);
+  pelota.setY(render.canvasAlto / 2);
+  pelota.setVelocidadX((ancho * 0.4) / SEGUNDO);
+  pelota.setVelocidadY((ancho * 0.4) / SEGUNDO);
+  pelota.setDireccionX(numeroAleatorio(0, 1) ? "izquierda" : "derecha");
+  pelota.setDireccionY(numeroAleatorio(0, 1) ? "arriba" : "abajo");
+}
+
+/**
+ * Ajusta al tamaño actual del canvas todo lo que depende de él: rango de
+ * velocidades de la pelota, posición X, tamaño y velocidad de las barras, y
+ * tamaño de la pelota.
+ */
+function ajustarDimensiones() {
   const ancho = render.canvasAncho;
   const alto = render.canvasAlto;
   minVelocidadX = (ancho * 0.4) / SEGUNDO;
@@ -237,7 +435,6 @@ function setValoresIniciales() {
   barra1.setX(DISTANCIA_BARRAS);
   barra2.setX(ancho - DISTANCIA_BARRAS);
   for (const barra of [barra1, barra2]) {
-    barra.setY(alto / 2);
     barra.setLargo(alto / 6);
     barra.setAncho(render.grosorBorde * (movil ? ESCALA_MOVIL_BARRA : 1));
     barra.setColor("white");
@@ -245,14 +442,8 @@ function setValoresIniciales() {
   }
 
   // --- Pelota ---
-  pelota.setX(ancho / 2);
-  pelota.setY(alto / 2);
   pelota.setColor("white");
   pelota.setRadio(TAMANO_PELOTA * (movil ? ESCALA_MOVIL_PELOTA : 1));
-  pelota.setVelocidadX((ancho * 0.4) / SEGUNDO);
-  pelota.setVelocidadY((ancho * 0.4) / SEGUNDO);
-  pelota.setDireccionX(numeroAleatorio(0, 1) ? "izquierda" : "derecha");
-  pelota.setDireccionY(numeroAleatorio(0, 1) ? "arriba" : "abajo");
 }
 
 /**
@@ -278,29 +469,40 @@ function moverPelota(timeDelta) {
 }
 
 /**
- * Mueve las barras según teclado y táctil; la barra 2 la mueve la IA si no es humana.
+ * Mueve las barras que se controlan en este dispositivo según el modo.
  * @param {number} factor Factor de tiempo del frame (1 = 60 fps).
- * @param {boolean} barra2Humana `false` en modo un jugador.
+ * @param {ModoJuego} modoEntrada Modo con el que se interpretan las entradas.
  */
-function procesarEntradaJugadores(factor, barra2Humana) {
-  moverBarraHumana(jugador1, factor);
-  if (barra2Humana) {
-    moverBarraHumana(jugador2, factor);
-  } else {
-    barraIA.moverBarra2(factor);
+function procesarEntradaJugadores(factor, modoEntrada) {
+  switch (modoEntrada) {
+    case "ia":
+      moverBarraHumana(jugador1, factor);
+      barraIA.moverBarra2(factor);
+      break;
+    case "local":
+      moverBarraHumana(jugador1, factor);
+      moverBarraHumana(jugador2, factor);
+      break;
+    default:
+      // Online cada uno mueve solo su barra, con cualquiera de los dos juegos
+      // de teclas; la del rival llega por la red
+      moverBarraHumana(jugadorPropio(), factor, jugadores);
   }
 }
 
 /**
- * Mueve la barra de un jugador con su teclado y luego con sus toques.
+ * Mueve la barra de un jugador con el teclado y luego con sus toques.
  * @param {Jugador} jugador
  * @param {number} factor Factor de tiempo del frame (1 = 60 fps).
+ * @param {Jugador[]} [controles] Jugadores cuyas teclas mueven esta barra.
  */
-function moverBarraHumana(jugador, factor) {
-  const { barra, teclaArriba, teclaAbajo } = jugador;
-  if (teclado.estaPresionando(teclaArriba)) {
+function moverBarraHumana(jugador, factor, controles = [jugador]) {
+  const { barra } = jugador;
+  const pulsa = (tecla) =>
+    controles.some((c) => teclado.estaPresionando(c[tecla]));
+  if (pulsa("teclaArriba")) {
     barra.mover("arriba", factor);
-  } else if (teclado.estaPresionando(teclaAbajo)) {
+  } else if (pulsa("teclaAbajo")) {
     barra.mover("abajo", factor);
   }
 
@@ -317,14 +519,14 @@ function rebotarEnBordes() {
     pelota.getY() + mitadPelota >= render.canvasAlto - MITAD_BORDE
   ) {
     pelota.setDireccionY("arriba");
-    sonido.reproducir(sonido.reboteBorde);
+    emitirSonido("reboteBorde");
   }
   if (
     pelota.getDireccionY() === "arriba" &&
     pelota.getY() - mitadPelota <= MITAD_BORDE
   ) {
     pelota.setDireccionY("abajo");
-    sonido.reproducir(sonido.reboteBorde);
+    emitirSonido("reboteBorde");
   }
 }
 
@@ -358,7 +560,7 @@ function rebotarEnBarra(jugador) {
   pelota.setVelocidadX(
     (1 - proporcion) * (maxVelocidadX - minVelocidadX) + minVelocidadX
   );
-  sonido.reproducir(sonido.reboteBarra);
+  emitirSonido("reboteBarra");
 }
 
 /** Da el punto al jugador correspondiente si la pelota toca un borde lateral. */
@@ -384,7 +586,7 @@ function anotarPunto(jugador) {
   jugador.marcador.textContent = jugador.puntaje;
   // En el punto final suena el Game Over en su lugar
   if (jugador.puntaje !== META_PUNTAJE) {
-    sonido.reproducir(sonido.punto);
+    emitirSonido("punto");
   }
 
   const { barra, sentido } = jugador;
@@ -398,6 +600,26 @@ function anotarPunto(jugador) {
   pelota.setVelocidadY(
     (render.canvasAncho * (numeroAleatorio(2, 7) / 10)) / SEGUNDO
   );
+}
+
+/**
+ * Reproduce un sonido de la partida. El anfitrión además lo envía al
+ * invitado, cuya física es solo una predicción y por eso no suena.
+ * @param {keyof typeof SONIDOS_PARTIDA} nombre
+ */
+function emitirSonido(nombre) {
+  if (modo === "invitado") return;
+  sonido.reproducir(SONIDOS_PARTIDA[nombre]);
+  if (modo === "anfitrion") sonidosPendientes.push(nombre);
+}
+
+/**
+ * @param {Jugador} ganador
+ * @returns {string} Texto de la pantalla de Game Over.
+ */
+function textoGanador(ganador) {
+  if (!esOnline()) return ganador.nombre + "   gana  !";
+  return ganador === jugadorPropio() ? TEXTOS.ganaste : TEXTOS.perdiste;
 }
 
 /** Coloca ambas barras a media altura. */
@@ -427,10 +649,11 @@ function capturarPartida() {
 
 /**
  * Restaura una partida guardada con {@link capturarPartida} sobre el canvas
- * actual (debe llamarse después de `setValoresIniciales()`).
+ * actual (con las dimensiones ya ajustadas).
  * @param {EstadoPartida} partida
+ * @param {Jugador[]} [conBarra] Jugadores cuya barra se restaura.
  */
-function restaurarPartida(partida) {
+function restaurarPartida(partida, conBarra = jugadores) {
   const ancho = render.canvasAncho;
   const alto = render.canvasAlto;
   pelota.setX(partida.pelotaX * ancho);
@@ -440,11 +663,21 @@ function restaurarPartida(partida) {
   pelota.setDireccionX(partida.direccionX);
   pelota.setDireccionY(partida.direccionY);
   jugadores.forEach((j, i) => {
-    j.barra.setY(partida.barrasY[i] * alto);
-    j.puntaje = partida.puntajes[i];
-    j.marcador.textContent = j.puntaje;
+    if (conBarra.includes(j)) j.barra.setY(partida.barrasY[i] * alto);
+    // Online llega un estado por frame: el DOM solo se toca si cambia
+    if (j.puntaje !== partida.puntajes[i]) {
+      j.puntaje = partida.puntajes[i];
+      j.marcador.textContent = j.puntaje;
+    }
   });
-  render.setJugando(true);
+}
+
+/** Reescala la partida al nuevo tamaño de la ventana sin alterar su estado. */
+function reescalarPartida() {
+  const partida = capturarPartida();
+  render.init();
+  ajustarDimensiones();
+  restaurarPartida(partida);
 }
 
 //---------------------------------------------------------------------------
@@ -454,7 +687,7 @@ function restaurarPartida(partida) {
 function pausar() {
   if (!render.estaJugando || estaPausado) return;
   estaPausado = true;
-  cancelAnimationFrame(idFrameJuego);
+  sincronizarBucle();
   render.limpiar();
   render.renderizar();
   mostrarPantalla(ui.pausa);
@@ -464,10 +697,27 @@ function pausar() {
 function reanudar() {
   if (!estaPausado) return;
   estaPausado = false;
-  lastTick = 0; // el primer frame no simula el tiempo que duró la pausa
   mostrarPantalla(ui.puntajeJugando);
-  idFrameJuego = requestAnimationFrame(gameLoop);
+  sincronizarBucle();
   sonido.reproducir(sonido.pressBoton);
+}
+
+/**
+ * Pide pausar, continuar o reiniciar: sin conexión se hace al instante;
+ * online es un voto (pedirla otra vez lo retira) y solo se ejecuta cuando la
+ * piden los dos.
+ * @param {votacion.AccionVotable} accion
+ */
+function solicitar(accion) {
+  if (!esOnline()) {
+    ACCIONES_PARTIDA[accion].ejecutar();
+    return;
+  }
+  const valor = votacion.votar(accion);
+  red.enviar({ tipo: "voto", accion, valor });
+  sonido.reproducir(sonido.pressBoton);
+  comprobarAcuerdo();
+  actualizarAviso();
 }
 
 /**
@@ -476,11 +726,10 @@ function reanudar() {
  */
 function retroceder() {
   if (estaPausado) {
-    reanudar();
+    solicitar("continuar");
   } else if (render.estaJugando) {
-    pausar();
-    sonido.reproducir(sonido.pressBoton);
-  } else if (estaEnGameOver()) {
+    solicitar("pausa");
+  } else if (enGameOver) {
     salir();
   } else if (!ui.menuPrincipal.classList.contains("active")) {
     regresar();
@@ -488,16 +737,11 @@ function retroceder() {
   sincronizarHistorial();
 }
 
-/** @returns {boolean} true si se está mostrando la pantalla de Game Over. */
-function estaEnGameOver() {
-  return ui.gameOver.style.display === "flex";
-}
-
 /** @returns {boolean} true si se está en el menú principal, sin partida ni Game Over. */
 function estaEnInicio() {
   return (
     !render.estaJugando &&
-    !estaEnGameOver() &&
+    !enGameOver &&
     ui.menuPrincipal.classList.contains("active")
   );
 }
@@ -520,6 +764,256 @@ function sincronizarHistorial() {
   } else if (!hayEntrada) {
     history.pushState({ [CLAVE_HISTORIAL]: true }, "");
   }
+}
+
+//---------------------------------------------------------------------------
+//                       MULTIJUGADOR ONLINE
+//---------------------------------------------------------------------------
+/** @returns {boolean} true si hay una partida online (como anfitrión o invitado). */
+function esOnline() {
+  return modo === "anfitrion" || modo === "invitado";
+}
+
+/** @returns {Jugador} Jugador que se controla en este dispositivo en el modo online. */
+function jugadorPropio() {
+  return modo === "invitado" ? jugador2 : jugador1;
+}
+
+/** @returns {boolean} true si, online, alguno de los dos está ausente. */
+function hayAusentes() {
+  return esOnline() && (estoyAusente || rivalAusente);
+}
+
+/**
+ * Empieza la partida online en cuanto los dos están conectados.
+ * @param {"anfitrion" | "invitado"} rol
+ */
+function iniciarPartidaOnline(rol) {
+  modo = rol;
+  votacion.limpiar();
+  rivalAusente = false;
+  // El anfitrión pudo dejar la página en segundo plano mientras compartía el código
+  estoyAusente = document.hidden || esVertical();
+  red.setRivalesAusentes(estoyAusente);
+  red.enviar({
+    tipo: "hola",
+    version: VERSION_PROTOCOLO,
+    ausente: estoyAusente,
+  });
+  touch.setBarraFija(jugadorPropio().barra);
+  setValoresIniciales();
+  empezar();
+}
+
+/**
+ * Envía al invitado el estado del frame y, si alguien ganó, el final.
+ * @param {Jugador | undefined} ganador
+ */
+function enviarEstado(ganador) {
+  red.enviar({
+    tipo: "estado",
+    ...capturarPartida(),
+    sonidos: sonidosPendientes.splice(0),
+  });
+  if (ganador) red.enviar({ tipo: "fin", ganador: jugadores.indexOf(ganador) });
+}
+
+/** Envía la posición de la barra del invitado, solo si cambió. */
+function enviarBarra() {
+  const y = barra2.getY() / render.canvasAlto;
+  if (y === ultimaYEnviada) return;
+  ultimaYEnviada = y;
+  red.enviar({ tipo: "barra", y });
+}
+
+/**
+ * Solo el anfitrión decide: si los dos votaron una acción que el estado
+ * permite, la ejecuta y se la comunica al invitado. Así ambos la aplican en
+ * el mismo momento de la partida.
+ */
+function comprobarAcuerdo() {
+  if (modo !== "anfitrion") return;
+  const accion = votacion.ACCIONES.find(
+    (a) => votacion.hayAcuerdo(a) && ACCIONES_PARTIDA[a].permitida()
+  );
+  if (!accion) return;
+  red.enviar({ tipo: "accion", accion });
+  ejecutarAccion(accion);
+}
+
+/**
+ * Ejecuta una acción votada por los dos y borra los votos.
+ * @param {votacion.AccionVotable} accion
+ */
+function ejecutarAccion(accion) {
+  votacion.limpiar();
+  ACCIONES_PARTIDA[accion].ejecutar();
+  actualizarAviso();
+}
+
+/**
+ * Online, el jugador está ausente si tiene el juego en segundo plano o la
+ * pantalla en vertical: el anfitrión no podría simular, así que mientras
+ * alguno esté ausente la partida se congela para los dos.
+ */
+function actualizarAusenciaPropia() {
+  if (!esOnline()) return;
+  const ausente = document.hidden || esVertical();
+  if (ausente === estoyAusente) return;
+  estoyAusente = ausente;
+  red.enviar({ tipo: "ausente", valor: ausente });
+  actualizarAusencias();
+}
+
+/** Aplica un cambio de ausencia (propia o del rival). */
+function actualizarAusencias() {
+  red.setRivalesAusentes(estoyAusente || rivalAusente);
+  sincronizarBucle();
+  actualizarAviso();
+}
+
+/** Muestra durante unos segundos qué barra controla el jugador. */
+function mostrarAvisoLado() {
+  avisoLadoVisible = true;
+  clearTimeout(idAvisoLado);
+  idAvisoLado = setTimeout(() => {
+    avisoLadoVisible = false;
+    actualizarAviso();
+  }, DURACION_AVISO_LADO);
+  actualizarAviso();
+}
+
+/** Actualiza el aviso online: rival ausente, votos pendientes o barra propia. */
+function actualizarAviso() {
+  let texto = "";
+  if (rivalAusente) {
+    texto = TEXTOS.rivalAusente;
+  } else if (esOnline()) {
+    texto =
+      votacion.textoEstado() ||
+      (avisoLadoVisible ? TEXTOS.ladoPropio + jugadorPropio().lado : "");
+  }
+  ui.avisoOnline.textContent = texto;
+}
+
+/**
+ * Cierra la conexión y vuelve al menú ONLINE mostrando el motivo.
+ * @param {string} mensaje Motivo, o "" si salió el propio jugador.
+ */
+function terminarOnline(mensaje) {
+  red.cerrar();
+  modo = "local";
+  estoyAusente = false;
+  rivalAusente = false;
+  avisoLadoVisible = false;
+  clearTimeout(idAvisoLado);
+  votacion.limpiar();
+  touch.setBarraFija(null);
+
+  setValoresIniciales();
+  render.limpiar();
+  render.renderizar();
+  pilaMenus.splice(0, pilaMenus.length, ui.menuPrincipal, ui.menuMultijugador);
+  activarMenu(ui.menuOnline);
+  ui.mensajeOnline.textContent = mensaje;
+  // En vertical se sigue pidiendo girar (sin conexión, al girar se recarga)
+  mostrarPantalla(esVertical() ? ui.avisoGirar : ui.interfaz);
+  actualizarAviso();
+  sonido.reproducir(sonido.pressBoton);
+  sincronizarHistorial();
+}
+
+/** Abre el submenú ONLINE. */
+function abrirMenuOnline() {
+  ui.mensajeOnline.textContent = "";
+  mostrarMenu(ui.menuOnline);
+}
+
+/** Crea una sala, muestra su código y espera a que entre un rival. */
+async function crearSala() {
+  mostrarMenu(ui.menuCrearSala);
+  ui.codigoSala.textContent = "";
+  ui.estadoCrearSala.textContent = TEXTOS.creandoSala;
+  ui.botonCompartir.style.display = "none";
+  try {
+    ui.codigoSala.textContent = await red.crearSala();
+    ui.estadoCrearSala.textContent = TEXTOS.esperandoRival;
+    if (puedeCompartir()) ui.botonCompartir.style.display = "";
+  } catch (error) {
+    // "cancelada": el usuario salió del menú mientras se creaba
+    if (error.tipo !== "cancelada") ui.estadoCrearSala.textContent = error.message;
+  }
+}
+
+/** @returns {boolean} true si el navegador permite compartir o copiar el enlace. */
+function puedeCompartir() {
+  return Boolean(navigator.share || navigator.clipboard);
+}
+
+/**
+ * Comparte el enlace de la sala (menú nativo en móvil) o lo copia al
+ * portapapeles. Ambas APIs solo existen con HTTPS o en localhost.
+ */
+function compartirEnlace() {
+  sonido.reproducir(sonido.pressBoton);
+  const url = red.enlaceSala(ui.codigoSala.textContent);
+  if (esMovil() && navigator.share) {
+    navigator.share({ title: document.title, url }).catch(() => {});
+  } else if (navigator.clipboard) {
+    navigator.clipboard
+      .writeText(url)
+      .then(() => (ui.estadoCrearSala.textContent = TEXTOS.enlaceCopiado))
+      .catch(() => {});
+  }
+}
+
+/** Abre el menú para escribir el código de una sala. */
+function abrirUnirse() {
+  mostrarMenu(ui.menuUnirse);
+  ui.estadoUnirse.textContent = "";
+  // En móvil el foco abriría el teclado y taparía el menú
+  if (!esMovil()) ui.campoCodigo.focus();
+}
+
+/** Se conecta a la sala del código escrito y empieza la partida como invitado. */
+async function conectarSala() {
+  const codigo = red.normalizarCodigo(ui.campoCodigo.value);
+  if (!codigo) {
+    ui.estadoUnirse.textContent = TEXTOS.codigoInvalido;
+    return;
+  }
+  sonido.reproducir(sonido.pressBoton);
+  ui.campoCodigo.value = codigo;
+  ui.campoCodigo.blur(); // cierra el teclado del móvil
+  ui.estadoUnirse.textContent = TEXTOS.conectando;
+  try {
+    await red.unirseSala(codigo);
+    iniciarPartidaOnline("invitado");
+  } catch (error) {
+    if (error.tipo !== "cancelada") ui.estadoUnirse.textContent = error.message;
+  }
+}
+
+/**
+ * Si la página se abrió con un enlace de invitación (`?sala=CODIGO`), va al
+ * menú UNIRSE y se conecta. El parámetro se quita de la URL para que una
+ * recarga no vuelva a unirse.
+ */
+function unirseDesdeEnlace() {
+  const codigo = new URLSearchParams(location.search).get(red.PARAMETRO_SALA);
+  if (codigo === null) return;
+  history.replaceState(history.state, "", location.pathname);
+  pilaMenus.splice(
+    0,
+    pilaMenus.length,
+    ui.menuPrincipal,
+    ui.menuMultijugador,
+    ui.menuOnline
+  );
+  activarMenu(ui.menuUnirse);
+  ui.campoCodigo.value = codigo;
+  conectarSala();
+  sincronizarHistorial();
 }
 
 //---------------------------------------------------------------------------
@@ -548,7 +1042,7 @@ function movimientoGuia(time) {
 
   const factor = calcularDelta(time, lastTickGuia) / FRAME_60;
   lastTickGuia = time;
-  procesarEntradaJugadores(factor, true);
+  procesarEntradaJugadores(factor, "local");
 
   idFrameGuia = requestAnimationFrame(movimientoGuia);
 }
@@ -564,6 +1058,15 @@ function mostrarPantalla(pantalla) {
   for (const elemento of PANTALLAS) {
     elemento.style.display = elemento === pantalla ? "flex" : "none";
   }
+}
+
+/**
+ * @returns {HTMLElement} Capa que corresponde al estado actual (online, tras
+ *   redimensionar o volver de vertical).
+ */
+function pantallaActual() {
+  if (render.estaJugando) return estaPausado ? ui.pausa : ui.puntajeJugando;
+  return enGameOver ? ui.gameOver : ui.interfaz;
 }
 
 /**
@@ -583,7 +1086,7 @@ function activarMenu(menu) {
  * @param {HTMLElement} menu Submenú a mostrar.
  */
 function mostrarMenu(menu) {
-  menuAnterior = activarMenu(menu);
+  pilaMenus.push(activarMenu(menu));
   sonido.reproducir(sonido.pressBoton);
   sincronizarHistorial();
 }
@@ -597,19 +1100,14 @@ function actualizarGuia() {
 
 /** Empieza una partida contra la IA. */
 function unJugador() {
-  jugandoSolo = true;
+  modo = "ia";
   empezar();
 }
 
 /** Empieza una partida de dos jugadores en el mismo dispositivo. */
 function multijugadorLocal() {
-  jugandoSolo = false;
+  modo = "local";
   empezar();
-}
-
-/** Modo online: aún no implementado. */
-function multijugadorOnline() {
-  alert("No disponible aún.");
 }
 
 /** Abre el menú "Cómo jugar" y permite probar los controles. */
@@ -630,28 +1128,41 @@ function pantallaCompleta() {
   sonido.reproducir(sonido.pressBoton);
 }
 
-/** Reinicia la partida desde la pantalla de Game Over con el mismo modo. */
+/** Reinicia la partida con el mismo modo (desde la pausa o el Game Over). */
 function reintentar() {
   setValoresIniciales();
   empezar();
 }
 
-/** Vuelve al menú principal desde la pantalla de Game Over o de pausa. */
+/**
+ * Vuelve al menú principal desde la pantalla de Game Over o de pausa. Online
+ * no se vota: avisa al rival y vuelve al menú ONLINE.
+ */
 function salir() {
+  if (esOnline()) {
+    red.enviar({ tipo: "salir" });
+    terminarOnline("");
+    return;
+  }
   setValoresIniciales();
   // Al salir de la pausa, la mesa aún muestra la partida congelada
   render.limpiar();
   render.renderizar();
+  pilaMenus.length = 0;
   activarMenu(ui.menuPrincipal);
   mostrarPantalla(ui.interfaz);
   sonido.reproducir(sonido.pressBoton);
   sincronizarHistorial();
 }
 
-/** Vuelve al menú anterior; si se sale de la guía, la detiene. */
+/**
+ * Vuelve al menú anterior. Si se sale de la guía, la detiene; si se sale de
+ * una sala, la cierra.
+ */
 function regresar() {
   sonido.reproducir(sonido.pressBoton);
-  activarMenu(menuAnterior);
+  const saliente = activarMenu(pilaMenus.pop());
+  if (MENUS_SALA.includes(saliente)) red.cerrar();
   // Al salir de la guía, las barras vuelven al centro
   if (estaMostrandoGuia) {
     detenerGuia();
@@ -660,6 +1171,15 @@ function regresar() {
     render.renderizar();
   }
   sincronizarHistorial();
+}
+
+/** Online (o con una sala abierta), reescala sin pausar y muestra la capa que toca. */
+function redimensionarOnline() {
+  reescalarPartida();
+  mostrarPantalla(pantallaActual());
+  render.limpiar();
+  render.renderizar();
+  actualizarAusenciaPropia(); // al volver de vertical, la partida sigue
 }
 
 //---------------------------------------------------------------------------
@@ -672,10 +1192,14 @@ const ACCIONES_BOTONES = {
   ".boton-como-jugar": comoJugar,
   ".boton-opciones": () => mostrarMenu(ui.menuOpciones),
   ".boton-local": multijugadorLocal,
-  ".boton-online": multijugadorOnline,
+  ".boton-online": abrirMenuOnline,
+  ".boton-crear-sala": crearSala,
+  ".boton-unirse": abrirUnirse,
+  ".boton-conectar": conectarSala,
+  ".boton-compartir": compartirEnlace,
   ".boton-pantalla-completa": pantallaCompleta,
-  ".boton-continuar": reanudar,
-  ".boton-reintentar": reintentar,
+  ".boton-continuar": () => solicitar("continuar"),
+  ".boton-reintentar": () => solicitar("reiniciar"),
   ".boton-salir": salir,
   ".boton-regresar": regresar,
   ".icon": () => sonido.reproducir(sonido.pressBoton), // redes sociales
@@ -687,6 +1211,19 @@ for (const [selector, accion] of Object.entries(ACCIONES_BOTONES)) {
     .forEach((boton) => boton.addEventListener("click", accion));
 }
 
+ui.campoCodigo.maxLength = red.LARGO_CODIGO;
+ui.campoCodigo.addEventListener("keydown", (event) => {
+  if (event.key === "Enter") conectarSala();
+});
+
+red.alConectar(() => iniciarPartidaOnline("anfitrion"));
+red.alRecibir((mensaje) => {
+  if (esOnline()) MANEJADORES_MENSAJES[mensaje?.tipo]?.(mensaje);
+});
+red.alDesconectar(() => {
+  if (esOnline()) terminarOnline(TEXTOS.conexionPerdida);
+});
+
 teclado.alPresionar("Escape", retroceder);
 
 window.addEventListener("popstate", () => {
@@ -697,9 +1234,22 @@ window.addEventListener("popstate", () => {
   retroceder();
 });
 
-// Al cambiar de pestaña o de app la partida queda en pausa
+// Al cambiar de pestaña o de app la partida queda en pausa (online no se
+// puede pausar sin votar: se congela hasta que el jugador vuelva)
 document.addEventListener("visibilitychange", () => {
-  if (document.hidden) pausar();
+  if (esOnline()) {
+    actualizarAusenciaPropia();
+  } else if (document.hidden) {
+    pausar();
+  }
+});
+
+// Al cerrar o recargar la pestaña se avisa al rival. Si no, el último mensaje
+// sería "ausente" (la pestaña se oculta antes de cerrarse) y el rival esperaría
+// a que venza la tolerancia de ausencia
+window.addEventListener("pagehide", () => {
+  if (esOnline()) red.enviar({ tipo: "salir" });
+  red.cerrar();
 });
 
 window.addEventListener("load", () => {
@@ -715,8 +1265,15 @@ window.addEventListener("load", () => {
 });
 
 window.addEventListener("resize", () => {
+  // Online, recargar cortaría la conexión: girar a vertical cuenta como ausencia
+  const conectado = esOnline() || red.estaActiva();
   if (esVertical()) {
-    location.reload();
+    if (!conectado) {
+      location.reload();
+      return;
+    }
+    mostrarPantalla(ui.avisoGirar);
+    actualizarAusenciaPropia();
     return;
   }
 
@@ -732,6 +1289,11 @@ window.addEventListener("resize", () => {
     return;
   }
 
+  if (conectado) {
+    redimensionarOnline();
+    return;
+  }
+
   // Una partida en curso se conserva, reescalada al nuevo tamaño, y queda en
   // pausa (p. ej. al salir de pantalla completa con Escape o con "atrás")
   const partida = render.estaJugando ? capturarPartida() : null;
@@ -739,6 +1301,7 @@ window.addEventListener("resize", () => {
   setValoresIniciales();
   if (partida) {
     restaurarPartida(partida);
+    render.setJugando(true);
     pausar();
     return;
   }

@@ -159,8 +159,68 @@ main {
 
 .menu-principal,
 .menu-multijugador,
+.menu-online,
+.menu-crear-sala,
+.menu-unirse,
 .menu-como-jugar,
 .menu-opciones {
+  display: none;
+}
+
+/* Textos del modo online: conservan el triple espacio entre palabras */
+.etiqueta-online,
+.estado-online,
+.aviso-online {
+  white-space: pre;
+}
+
+.estado-online {
+  min-height: 1.2em;
+  margin: 8px 0;
+  font-size: 0.7em;
+}
+
+.codigo-sala {
+  min-height: 1.2em;
+  font-size: 2em;
+  letter-spacing: 0.3em;
+  margin: 8px 0 0 0.3em; /* compensa el letter-spacing de la última letra */
+}
+
+.campo-codigo {
+  width: 5.5em;
+  margin-top: 10px;
+  padding: 4px 0 4px 0.4em;
+  font-family: "ArcadeClassic";
+  font-size: 1.6em;
+  letter-spacing: 0.4em;
+  text-align: center;
+  text-transform: uppercase;
+  color: white;
+  background-color: black;
+  border: 3px solid white;
+  border-radius: 0;
+  outline: none;
+  /* body desactiva la selección; en iOS eso también impediría escribir */
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+/* Estado de las votaciones y ausencias online, sobre cualquier capa. El fondo
+   negro tapa la línea central de la mesa detrás del texto */
+.aviso-online {
+  position: absolute;
+  bottom: 9%;
+  margin: 0;
+  padding: 4px 12px;
+  z-index: 11;
+  color: white;
+  background-color: black;
+  font-size: 14px;
+  pointer-events: none;
+}
+
+.aviso-online:empty {
   display: none;
 }
 
@@ -375,6 +435,10 @@ footer {
 
   .menu {
     font-size: 32px;
+  }
+
+  .aviso-online {
+    font-size: 24px;
   }
 
   .boton {

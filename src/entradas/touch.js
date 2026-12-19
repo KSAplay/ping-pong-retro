@@ -20,6 +20,13 @@ import { canvasAncho, rectCanvas } from "../sistema/render.js";
  */
 const toques = new Map();
 
+/**
+ * Si no es `null`, todos los toques nuevos controlan esta barra, toquen la mitad
+ * que toquen (modo online: cada jugador solo maneja la suya).
+ * @type {typeof barra1 | null}
+ */
+let barraFija = null;
+
 //---------------------------------------------------------------------------
 //                         FUNCIONES EXPORTADAS
 //---------------------------------------------------------------------------
@@ -29,6 +36,14 @@ export function init() {
   document.addEventListener("touchmove", touchMove);
   document.addEventListener("touchend", touchEnd);
   document.addEventListener("touchcancel", touchEnd);
+}
+
+/**
+ * Hace que toda la pantalla controle una sola barra, o vuelve a repartirla por mitades.
+ * @param {typeof barra1 | null} barra Barra a controlar, o `null` para usar las dos mitades.
+ */
+export function setBarraFija(barra) {
+  barraFija = barra;
 }
 
 /**
@@ -55,7 +70,7 @@ export function direccionToque(barra, factor = 1) {
 //                          FUNCIONES INTERNAS
 //---------------------------------------------------------------------------
 /**
- * Registra cada dedo nuevo y le asigna la barra de la mitad de la mesa que tocó.
+ * Registra cada dedo nuevo y le asigna la barra fija o la de la mitad de la mesa que tocó.
  * @param {TouchEvent} event
  */
 function touchStart(event) {
@@ -65,10 +80,11 @@ function touchStart(event) {
   for (let i = 0; i < event.changedTouches.length; i++) {
     const t = event.changedTouches[i];
     const x = t.clientX - rect.left;
-    if (x === mitad) continue; // justo en la línea central: no controla ninguna
+    // Justo en la línea central no controla ninguna (salvo con barra fija)
+    if (!barraFija && x === mitad) continue;
     toques.set(t.identifier, {
       y: t.clientY - rect.top,
-      barra: x < mitad ? barra1 : barra2,
+      barra: barraFija ?? (x < mitad ? barra1 : barra2),
     });
   }
 }
