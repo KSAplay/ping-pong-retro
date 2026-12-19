@@ -33,8 +33,13 @@ const ESCALA_MOVIL_BARRA = 0.8;
 const MITAD_BORDE = render.grosorBorde / 2;
 /** Clave con la que se marca en `history.state` la entrada propia del juego. */
 const CLAVE_HISTORIAL = "pingPong";
-/** Repositorio del proyecto: adonde llevan SALIR y DAR ESTRELLA del menú principal. */
+/** Repositorio del proyecto: lo abre DAR ESTRELLA y SALIR va a él si no puede cerrar la pestaña. */
 const URL_REPOSITORIO = "https://github.com/KSAplay/ping-pong-retro";
+/**
+ * Espera (ms) tras pedir cerrar la pestaña antes de ir al repositorio: si el
+ * navegador la cierra, esta espera nunca termina.
+ */
+const ESPERA_CIERRE_PESTANA = 200;
 /** Versión del protocolo online: con versiones distintas no se puede jugar. */
 const VERSION_PROTOCOLO = 2;
 /** Tiempo que se muestra, al empezar una partida online, qué barra es la propia. */
@@ -1250,10 +1255,15 @@ function comoJugar() {
   iniciarGuia();
 }
 
-/** Sale del juego hacia el repositorio del proyecto, en la misma pestaña. */
+/**
+ * Sale del juego cerrando la pestaña. Los navegadores solo dejan cerrarla si
+ * se abrió desde un enlace o un script (p. ej. el de GitHub) y no tiene más
+ * historial; si no la cierran, se va al repositorio del proyecto.
+ */
 function salirDelJuego() {
   sonido.reproducir(sonido.pressBoton);
-  location.href = URL_REPOSITORIO;
+  window.close();
+  setTimeout(() => (location.href = URL_REPOSITORIO), ESPERA_CIERRE_PESTANA);
 }
 
 /**
