@@ -4,7 +4,7 @@
 
 Ping Pong clásico en blanco y negro con sonidos 8-bit. Juega contra la máquina, con un amigo en el mismo dispositivo u **online**, desde el ordenador o el móvil.
 
-[![Jugar ahora](https://img.shields.io/badge/▶_JUGAR_AHORA-000000?style=for-the-badge)](https://ksaplay.github.io/Ping_Pong/)
+[![Jugar ahora](https://img.shields.io/badge/▶_JUGAR_AHORA-000000?style=for-the-badge)](https://ksaplay.github.io/ping-pong-retro/)
 
 ![HTML5](https://img.shields.io/badge/HTML5-E34F26?logo=html5&logoColor=white)
 ![CSS3](https://img.shields.io/badge/CSS3-1572B6?logo=css3&logoColor=white)
@@ -69,8 +69,8 @@ La conexión es directa entre los dos navegadores (WebRTC con [PeerJS](https://p
 El juego usa módulos de JavaScript (`type="module"`), así que **no funciona abriendo `index.html` directamente** (`file://`). Hay que servirlo por HTTP:
 
 ```bash
-git clone https://github.com/KSAplay/Ping_Pong.git
-cd Ping_Pong
+git clone https://github.com/KSAplay/ping-pong-retro.git
+cd ping-pong-retro
 npx serve .
 ```
 
