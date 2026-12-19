@@ -31,6 +31,8 @@ const ESCALA_MOVIL_BARRA = 0.8;
 const MITAD_BORDE = render.grosorBorde / 2;
 /** Clave con la que se marca en `history.state` la entrada propia del juego. */
 const CLAVE_HISTORIAL = "pingPong";
+/** Repositorio del proyecto: adonde lleva el botón SALIR del menú principal. */
+const URL_REPOSITORIO = "https://github.com/KSAplay/ping-pong-retro";
 /** Versión del protocolo online: con versiones distintas no se puede jugar. */
 const VERSION_PROTOCOLO = 2;
 /** Tiempo que se muestra, al empezar una partida online, qué barra es la propia. */
@@ -1269,6 +1271,12 @@ function comoJugar() {
   iniciarGuia();
 }
 
+/** Sale del juego hacia el repositorio del proyecto, en la misma pestaña. */
+function salirDelJuego() {
+  sonido.reproducir(sonido.pressBoton);
+  location.href = URL_REPOSITORIO;
+}
+
 /** Alterna la pantalla completa y su casilla en el menú de opciones. */
 function pantallaCompleta() {
   if (document.fullscreenElement) {
@@ -1343,6 +1351,7 @@ const ACCIONES_BOTONES = {
   ".boton-multijugador": () => mostrarMenu(ui.menuMultijugador),
   ".boton-como-jugar": comoJugar,
   ".boton-opciones": () => mostrarMenu(ui.menuOpciones),
+  ".boton-salir-juego": salirDelJuego,
   ".boton-local": multijugadorLocal,
   ".boton-online": abrirMenuOnline,
   ".boton-crear-sala": crearSala,
