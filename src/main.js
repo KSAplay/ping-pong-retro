@@ -35,6 +35,12 @@ const CLAVE_HISTORIAL = "pingPong";
 const VERSION_PROTOCOLO = 1;
 /** Tiempo que se muestra, al empezar una partida online, qué barra es la propia. */
 const DURACION_AVISO_LADO = 3 * SEGUNDO;
+/** Duración (ms) de una subida y bajada completa de la mano de la guía táctil. */
+const PERIODO_DEMO = 2.5 * SEGUNDO;
+/** Recorrido de la mano de la guía táctil: fracción del alto a cada lado del centro. */
+const AMPLITUD_DEMO = 0.3;
+/** Distancia de la mano de la guía táctil a su borde lateral, en fracción del ancho. */
+const DISTANCIA_MANO = 0.2;
 
 /**
  * Textos del modo online. Con triple espacio entre palabras porque el espacio
@@ -1034,6 +1040,7 @@ function detenerGuia() {
 
 /**
  * Un frame de la guía: dibuja la mesa y mueve ambas barras con las entradas.
+ * En móvil, además, una mano de demostración mueve cada barra que nadie toca.
  * @param {DOMHighResTimeStamp} time Marca de tiempo de requestAnimationFrame.
  */
 function movimientoGuia(time) {
@@ -1043,8 +1050,36 @@ function movimientoGuia(time) {
   const factor = calcularDelta(time, lastTickGuia) / FRAME_60;
   lastTickGuia = time;
   procesarEntradaJugadores(factor, "local");
+  if (esMovil()) {
+    jugadores.forEach((jugador, i) => moverDemoTactil(jugador, i, time, factor));
+  }
 
   idFrameGuia = requestAnimationFrame(movimientoGuia);
+}
+
+/**
+ * Demostración del control táctil: una mano sube y baja en la mitad del
+ * jugador y su barra la sigue, como haría con un dedo. Si el jugador toca su
+ * mitad, la mano desaparece y la barra sigue a su dedo.
+ * @param {Jugador} jugador
+ * @param {number} indice Posición en {@link jugadores}: desfasa las dos manos.
+ * @param {DOMHighResTimeStamp} time Marca de tiempo del frame.
+ * @param {number} factor Factor de tiempo del frame (1 = 60 fps).
+ */
+function moverDemoTactil(jugador, indice, time, factor) {
+  const { barra, sentido } = jugador;
+  if (touch.estaTocando(barra)) return;
+
+  // Las dos manos van en sentidos opuestos (media vuelta de desfase)
+  const fase = (time / PERIODO_DEMO + indice / 2) * 2 * Math.PI;
+  const y = render.canvasAlto * (0.5 + AMPLITUD_DEMO * Math.sin(fase));
+  const direccion = barra.direccionHacia(y, factor);
+  if (direccion) barra.mover(direccion, factor);
+
+  const distancia = sentido === 1 ? DISTANCIA_MANO : 1 - DISTANCIA_MANO;
+  // El sprite tiene el pulgar a la izquierda: la mano izquierda se refleja
+  // para que los dos pulgares apunten hacia el centro de la mesa
+  render.dibujarMano(render.canvasAncho * distancia, y, sentido === 1);
 }
 
 //---------------------------------------------------------------------------

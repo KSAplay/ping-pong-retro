@@ -54,16 +54,26 @@ export function setBarraFija(barra) {
  * @returns {"arriba" | "abajo" | null} Dirección, o `null` si no hay que moverla.
  */
 export function direccionToque(barra, factor = 1) {
-  // Zona muerta del tamaño de un paso, para que la barra no oscile bajo el dedo
-  const zonaMuerta = barra.getVelocidad() * Math.max(factor, 1);
   let haciaAbajo = false;
 
   for (const toque of toques.values()) {
     if (toque.barra !== barra) continue;
-    if (toque.y < barra.getY() - zonaMuerta) return "arriba";
-    if (toque.y > barra.getY() + zonaMuerta) haciaAbajo = true;
+    const direccion = barra.direccionHacia(toque.y, factor);
+    if (direccion === "arriba") return "arriba";
+    if (direccion === "abajo") haciaAbajo = true;
   }
   return haciaAbajo ? "abajo" : null;
+}
+
+/**
+ * @param {typeof barra1} barra
+ * @returns {boolean} `true` si algún dedo está controlando esa barra.
+ */
+export function estaTocando(barra) {
+  for (const toque of toques.values()) {
+    if (toque.barra === barra) return true;
+  }
+  return false;
 }
 
 //---------------------------------------------------------------------------

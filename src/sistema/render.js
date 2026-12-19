@@ -17,6 +17,39 @@ const ctx = canvas.getContext("2d");
  */
 export const grosorBorde = 15;
 
+/**
+ * Mano pixelada de la guía táctil, fila a fila ("#" = píxel blanco). La punta
+ * del índice está en la fila 0, en las columnas {@link PUNTA_MANO} - 1 y {@link PUNTA_MANO}.
+ */
+const SPRITE_MANO = [
+  "....##..........",
+  "...#..#.........",
+  "...#..#.........",
+  "...#..#.........",
+  "...#..###.......",
+  "...#..#..###....",
+  "...#..#..#..###.",
+  ".###..#..#..#..#",
+  "#..#..#..#..#..#",
+  "#..#...........#",
+  "#..............#",
+  ".#.............#",
+  "..#...........#.",
+  "...#..........#.",
+  "....#........#..",
+  "....#........#..",
+  "....##########..",
+];
+/** Columna en la que termina la punta del índice: su centro horizontal en el sprite. */
+const PUNTA_MANO = 5;
+const ANCHO_MANO = SPRITE_MANO[0].length;
+/** Coordenadas [columna, fila] de los píxeles de la mano, calculadas una sola vez. */
+const PIXELES_MANO = SPRITE_MANO.flatMap((fila, f) =>
+  [...fila].flatMap((celda, c) => (celda === "#" ? [[c, f]] : []))
+);
+/** Lado (px) de cada píxel de la mano. */
+const TAMANO_PIXEL_MANO = 3;
+
 /** Patrón de guiones [trazo, espacio] de la línea central según el dispositivo. */
 const GUIONES_MOVIL = [15, 10];
 const GUIONES_ESCRITORIO = [15, 20];
@@ -68,6 +101,26 @@ export function renderizar() {
     );
   }
   ctx.closePath();
+}
+
+/**
+ * Dibuja la mano pixelada de la guía táctil con la punta del índice en (x, y).
+ * @param {number} x
+ * @param {number} y
+ * @param {boolean} [espejo=false] `true` para dibujarla reflejada (pulgar a la derecha).
+ */
+export function dibujarMano(x, y, espejo = false) {
+  const punta = espejo ? ANCHO_MANO - PUNTA_MANO : PUNTA_MANO;
+  ctx.fillStyle = "white";
+  for (const [c, f] of PIXELES_MANO) {
+    const columna = espejo ? ANCHO_MANO - 1 - c : c;
+    ctx.fillRect(
+      x + (columna - punta) * TAMANO_PIXEL_MANO,
+      y + f * TAMANO_PIXEL_MANO,
+      TAMANO_PIXEL_MANO,
+      TAMANO_PIXEL_MANO
+    );
+  }
 }
 
 /** Borra todo el contenido del canvas. */

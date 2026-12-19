@@ -19,6 +19,12 @@
     <title>Ping Pong</title>
   </head>
   <body>
+    <!-- Flecha pixelada (7x7) de la guía de teclado; se reutiliza con <use> -->
+    <svg class="sprites" aria-hidden="true">
+      <symbol id="flecha-pixel" viewBox="0 0 7 7">
+        <path d="M3 0h1v1h1v1h1v1h1v1H5v3H2V4H0V3h1V2h1V1h1z" />
+      </symbol>
+    </svg>
     <main>
       <canvas id="mesa" draggable="false"></canvas>
 
@@ -95,20 +101,18 @@
             </div>
             <div class="boton boton-regresar"><p>REGRESAR</p></div>
             <div class="guia-multijugador-local">
-              <div class="icon-guia arrow-up">&#x1F829;</div>
-              <div class="icon-guia arrow-down">&#x1F82B;</div>
+              <svg class="flecha-pixel" aria-label="Flecha arriba">
+                <use href="#flecha-pixel" />
+              </svg>
+              <svg class="flecha-pixel abajo" aria-label="Flecha abajo">
+                <use href="#flecha-pixel" />
+              </svg>
             </div>
           </div>
+          <!-- En móvil la barra sigue al dedo: la mano de la demo se dibuja en el canvas -->
           <div class="contenedor-guia-movil">
-            <div class="guia-un-jugador">
-              <i class="fa-solid fa-arrow-up-long"></i>
-              <i class="fa-solid fa-arrow-down-long"></i>
-            </div>
+            <p class="texto-guia">DESLIZA&nbsp;&nbsp;&nbsp;EL&nbsp;&nbsp;&nbsp;DEDO</p>
             <div class="boton boton-regresar"><p>REGRESAR</p></div>
-            <div class="guia-multijugador-local">
-              <i class="fa-solid fa-arrow-up-long"></i>
-              <i class="fa-solid fa-arrow-down-long"></i>
-            </div>
           </div>
         </div>
 

@@ -261,11 +261,12 @@ main {
   margin-bottom: 3.5%;
 }
 
-.contenedor-guia-movil .guia-un-jugador,
-.contenedor-guia-movil .guia-multijugador-local {
-  width: 50px;
-  height: 70%;
-  margin-bottom: 2.5%;
+.contenedor-guia-movil {
+  flex-direction: column;
+}
+
+.texto-guia {
+  margin-bottom: 25px;
 }
 
 .guia-un-jugador {
@@ -278,6 +279,26 @@ main {
 
 div.icon-guia {
   font-size: 50px;
+}
+
+/* Contenedor de los símbolos SVG: no ocupa espacio */
+.sprites {
+  position: absolute;
+  width: 0;
+  height: 0;
+}
+
+/* Del mismo tamaño y alto de línea que las letras W y S de la guía */
+.flecha-pixel {
+  width: 28px;
+  height: 28px;
+  margin: 14px 0;
+  fill: white;
+  shape-rendering: crispEdges;
+}
+
+.flecha-pixel.abajo {
+  transform: rotate(180deg);
 }
 
 .boton {

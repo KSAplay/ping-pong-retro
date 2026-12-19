@@ -88,6 +88,21 @@ class Barra {
   }
 
   /**
+   * Dirección en la que debe moverse la barra para acercar su centro a una
+   * altura (p. ej. la de un dedo).
+   * @param {number} y Altura objetivo.
+   * @param {number} [factor=1] Factor de tiempo del frame (1 = 60 fps).
+   * @returns {DireccionY | null} Dirección, o `null` si ya está a la altura.
+   */
+  direccionHacia(y, factor = 1) {
+    // Zona muerta del tamaño de un paso, para que la barra no oscile en el objetivo
+    const zonaMuerta = this.velocidad * Math.max(factor, 1);
+    if (y < this.y - zonaMuerta) return "arriba";
+    if (y > this.y + zonaMuerta) return "abajo";
+    return null;
+  }
+
+  /**
    * Mueve la barra en la dirección indicada sin salirse de los bordes de la mesa.
    * @param {DireccionY} direccion Hacia dónde moverla.
    * @param {number} [factor=1] Multiplicador según la duración del frame
