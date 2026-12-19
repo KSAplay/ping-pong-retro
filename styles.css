@@ -96,7 +96,7 @@ main {
   font-size: 35px;
 }
 
-/* Recuadro negro con borde blanco sobre la partida congelada */
+/* Fondo negro para que el texto se lea sobre la partida congelada */
 .pausa {
   position: absolute;
   display: none;
@@ -107,7 +107,6 @@ main {
   font-size: 20px;
   color: white;
   background-color: black;
-  border: 4px solid white;
   padding: 15px 50px;
 }
 
@@ -433,7 +432,6 @@ footer {
 
   .pausa {
     font-size: 30px;
-    border-width: 6px;
     padding: 30px 90px;
   }
 
