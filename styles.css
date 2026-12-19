@@ -301,6 +301,27 @@ div.icon-guia {
   transform: rotate(180deg);
 }
 
+/* Botón de estrella del repositorio: esquina superior derecha del menú
+   principal (se posiciona respecto a .interfaz). Doble clase para que no le
+   afecte el margen de .boton de la media query de escritorio */
+.boton.boton-estrella {
+  position: absolute;
+  top: 0;
+  right: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 14px;
+}
+
+.estrella-pixel {
+  width: 18px;
+  height: 18px;
+  fill: #ffd800;
+  shape-rendering: crispEdges;
+}
+
 .boton {
   margin: 13px 0;
   transition: 0.2s;
@@ -468,6 +489,16 @@ footer {
 
   .boton-regresar {
     margin-top: 60px;
+  }
+
+  .boton.boton-estrella {
+    gap: 12px;
+    font-size: 20px;
+  }
+
+  .estrella-pixel {
+    width: 26px;
+    height: 26px;
   }
 
   .boton:hover {

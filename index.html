@@ -19,10 +19,16 @@
     <title>Ping Pong</title>
   </head>
   <body>
-    <!-- Flecha pixelada (7x7) de la guía de teclado; se reutiliza con <use> -->
+    <!-- Sprites pixelados que se reutilizan con <use>: la flecha (7x7) de la
+         guía de teclado y la estrella (9x9) del botón del repositorio -->
     <svg class="sprites" aria-hidden="true">
       <symbol id="flecha-pixel" viewBox="0 0 7 7">
         <path d="M3 0h1v1h1v1h1v1h1v1H5v3H2V4H0V3h1V2h1V1h1z" />
+      </symbol>
+      <symbol id="estrella-pixel" viewBox="0 0 9 9">
+        <path
+          d="M4 0h1v1H4zM3 1h3v2H3zM0 3h9v1H0zM1 4h7v1H1zM2 5h5v2H2zM1 7h3v1H1zM5 7h3v1H5zM1 8h2v1H1zM6 8h2v1H6z"
+        />
       </symbol>
     </svg>
     <main>
@@ -52,6 +58,13 @@
           </div>
           <div class="boton boton-opciones"><p>OPCIONES</p></div>
           <div class="boton boton-salir-juego"><p>SALIR</p></div>
+          <!-- Dentro del menú principal para que solo se vea en él -->
+          <div class="boton boton-estrella">
+            <svg class="estrella-pixel" aria-hidden="true">
+              <use href="#estrella-pixel" />
+            </svg>
+            <p>DAR&nbsp;&nbsp;&nbsp;ESTRELLA</p>
+          </div>
         </div>
 
         <div class="menu menu-multijugador">
