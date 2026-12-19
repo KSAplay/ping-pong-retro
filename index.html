@@ -36,7 +36,8 @@
 
       <div class="aviso-girar-pantalla">
         <p>
-          Gira&nbsp;&nbsp;&nbsp;la&nbsp;&nbsp;&nbsp;pantalla<br />por&nbsp;&nbsp;&nbsp;favor
+          <span data-texto="girar.linea1">Gira&nbsp;&nbsp;&nbsp;la&nbsp;&nbsp;&nbsp;pantalla</span
+          ><br /><span data-texto="girar.linea2">por&nbsp;&nbsp;&nbsp;favor</span>
         </p>
       </div>
 
@@ -51,49 +52,49 @@
         </div>
 
         <div class="menu menu-principal active">
-          <div class="boton boton-un-jugador"><p>JUGAR</p></div>
-          <div class="boton boton-multijugador"><p>MULTIJUGADOR</p></div>
+          <div class="boton boton-un-jugador"><p data-texto="menu.jugar">JUGAR</p></div>
+          <div class="boton boton-multijugador"><p data-texto="menu.multijugador">MULTIJUGADOR</p></div>
           <div class="boton boton-como-jugar">
-            <p>COMO&nbsp;&nbsp;&nbsp;JUGAR</p>
+            <p data-texto="menu.comoJugar">COMO&nbsp;&nbsp;&nbsp;JUGAR</p>
           </div>
-          <div class="boton boton-opciones"><p>OPCIONES</p></div>
-          <div class="boton boton-salir-juego"><p>SALIR</p></div>
+          <div class="boton boton-opciones"><p data-texto="menu.opciones">OPCIONES</p></div>
+          <div class="boton boton-salir-juego"><p data-texto="menu.salir">SALIR</p></div>
           <!-- Dentro del menú principal para que solo se vea en él -->
           <div class="boton boton-estrella">
             <svg class="estrella-pixel" aria-hidden="true">
               <use href="#estrella-pixel" />
             </svg>
-            <p>DAR&nbsp;&nbsp;&nbsp;ESTRELLA</p>
+            <p data-texto="menu.darEstrella">DAR&nbsp;&nbsp;&nbsp;ESTRELLA</p>
           </div>
         </div>
 
         <div class="menu menu-multijugador">
           <div class="boton boton-local"><p>LOCAL</p></div>
           <div class="boton boton-online"><p>ONLINE</p></div>
-          <div class="boton boton-regresar"><p>REGRESAR</p></div>
+          <div class="boton boton-regresar"><p data-texto="menu.regresar">REGRESAR</p></div>
         </div>
 
         <div class="menu menu-online">
           <div class="boton boton-crear-sala">
-            <p>CREAR&nbsp;&nbsp;&nbsp;SALA</p>
+            <p data-texto="online.crearSala">CREAR&nbsp;&nbsp;&nbsp;SALA</p>
           </div>
-          <div class="boton boton-unirse"><p>UNIRSE</p></div>
+          <div class="boton boton-unirse"><p data-texto="online.unirse">UNIRSE</p></div>
           <p class="estado-online mensaje-online"></p>
-          <div class="boton boton-regresar"><p>REGRESAR</p></div>
+          <div class="boton boton-regresar"><p data-texto="menu.regresar">REGRESAR</p></div>
         </div>
 
         <div class="menu menu-crear-sala">
-          <p class="etiqueta-online">CODIGO&nbsp;&nbsp;&nbsp;DE&nbsp;&nbsp;&nbsp;SALA</p>
+          <p class="etiqueta-online" data-texto="online.codigoSala">CODIGO&nbsp;&nbsp;&nbsp;DE&nbsp;&nbsp;&nbsp;SALA</p>
           <p class="codigo-sala"></p>
           <p class="estado-online estado-crear-sala"></p>
           <div class="boton boton-compartir">
-            <p>COMPARTIR&nbsp;&nbsp;&nbsp;ENLACE</p>
+            <p data-texto="online.compartirEnlace">COMPARTIR&nbsp;&nbsp;&nbsp;ENLACE</p>
           </div>
-          <div class="boton boton-regresar"><p>REGRESAR</p></div>
+          <div class="boton boton-regresar"><p data-texto="menu.regresar">REGRESAR</p></div>
         </div>
 
         <div class="menu menu-unirse">
-          <p class="etiqueta-online">CODIGO&nbsp;&nbsp;&nbsp;DE&nbsp;&nbsp;&nbsp;SALA</p>
+          <p class="etiqueta-online" data-texto="online.codigoSala">CODIGO&nbsp;&nbsp;&nbsp;DE&nbsp;&nbsp;&nbsp;SALA</p>
           <input
             class="campo-codigo"
             type="text"
@@ -103,8 +104,8 @@
             aria-label="Codigo de sala"
           />
           <p class="estado-online estado-unirse"></p>
-          <div class="boton boton-conectar"><p>CONECTAR</p></div>
-          <div class="boton boton-regresar"><p>REGRESAR</p></div>
+          <div class="boton boton-conectar"><p data-texto="online.conectar">CONECTAR</p></div>
+          <div class="boton boton-regresar"><p data-texto="menu.regresar">REGRESAR</p></div>
         </div>
 
         <div class="menu menu-como-jugar">
@@ -113,7 +114,7 @@
               <div class="icon-guia w">W</div>
               <div class="icon-guia s">S</div>
             </div>
-            <div class="boton boton-regresar"><p>REGRESAR</p></div>
+            <div class="boton boton-regresar"><p data-texto="menu.regresar">REGRESAR</p></div>
             <div class="guia-multijugador-local">
               <svg class="flecha-pixel" aria-label="Flecha arriba">
                 <use href="#flecha-pixel" />
@@ -125,23 +126,29 @@
           </div>
           <!-- En móvil la barra sigue al dedo: la mano de la demo se dibuja en el canvas -->
           <div class="contenedor-guia-movil">
-            <p class="texto-guia">DESLIZA&nbsp;&nbsp;&nbsp;EL&nbsp;&nbsp;&nbsp;DEDO</p>
-            <div class="boton boton-regresar"><p>REGRESAR</p></div>
+            <p class="texto-guia" data-texto="guia.deslizaDedo">DESLIZA&nbsp;&nbsp;&nbsp;EL&nbsp;&nbsp;&nbsp;DEDO</p>
+            <div class="boton boton-regresar"><p data-texto="menu.regresar">REGRESAR</p></div>
           </div>
         </div>
 
         <div class="menu menu-opciones">
+          <!-- El texto va en su propio <span> para que traducirlo no borre la casilla -->
           <div class="boton boton-pantalla-completa">
             <p>
-              PANTALLA&nbsp;&nbsp;&nbsp;COMPLETA<span
-                class="checkbox screen"
-              ></span>
+              <span data-texto="opciones.pantallaCompleta">PANTALLA&nbsp;&nbsp;&nbsp;COMPLETA</span
+              ><span class="checkbox screen"></span>
             </p>
           </div>
           <div class="boton boton-silenciar">
-            <p>SILENCIAR<span class="checkbox mute"></span></p>
+            <p>
+              <span data-texto="opciones.silenciar">SILENCIAR</span
+              ><span class="checkbox mute"></span>
+            </p>
           </div>
-          <div class="boton boton-regresar"><p>REGRESAR</p></div>
+          <div class="boton boton-idioma">
+            <p data-texto="opciones.idioma">IDIOMA&nbsp;&nbsp;&nbsp;ESPANOL</p>
+          </div>
+          <div class="boton boton-regresar"><p data-texto="menu.regresar">REGRESAR</p></div>
         </div>
 
         <footer>
@@ -171,15 +178,15 @@
           <span class="puntaje-final-2">0</span>
         </div>
         <span class="ganador"></span>
-        <div class="boton boton-reintentar"><p>REINTENTAR</p></div>
-        <div class="boton boton-salir"><p>SALIR</p></div>
+        <div class="boton boton-reintentar"><p data-texto="partida.reintentar">REINTENTAR</p></div>
+        <div class="boton boton-salir"><p data-texto="menu.salir">SALIR</p></div>
       </div>
 
       <div class="pausa">
-        <span class="titulo-pausa">PAUSA</span>
-        <div class="boton boton-continuar"><p>CONTINUAR</p></div>
-        <div class="boton boton-reintentar"><p>REINICIAR</p></div>
-        <div class="boton boton-salir"><p>SALIR</p></div>
+        <span class="titulo-pausa" data-texto="partida.pausa">PAUSA</span>
+        <div class="boton boton-continuar"><p data-texto="partida.continuar">CONTINUAR</p></div>
+        <div class="boton boton-reintentar"><p data-texto="partida.reiniciar">REINICIAR</p></div>
+        <div class="boton boton-salir"><p data-texto="menu.salir">SALIR</p></div>
       </div>
 
       <p class="aviso-online"></p>

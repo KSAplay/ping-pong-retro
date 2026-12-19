@@ -1,4 +1,9 @@
 //---------------------------------------------------------------------------
+//                              IMPORTS
+//---------------------------------------------------------------------------
+import { t } from "../sistema/idioma.js";
+
+//---------------------------------------------------------------------------
 //                              CONSTANTES
 //---------------------------------------------------------------------------
 /**
@@ -7,27 +12,11 @@
  */
 
 /**
- * Texto del aviso según quién pidió cada acción. Con triple espacio entre
- * palabras porque el espacio de la fuente arcade es muy estrecho.
- * @type {Record<AccionVotable, { propio: string, rival: string }>}
+ * Acciones votables, en orden de prioridad para el aviso. Su texto está en
+ * `textos.js` (grupo `votos`), según quién la pidió.
+ * @type {AccionVotable[]}
  */
-const TEXTOS = {
-  pausa: {
-    propio: "PAUSA   PEDIDA:   ESPERANDO   AL   RIVAL",
-    rival: "EL   RIVAL   PIDE   PAUSA",
-  },
-  continuar: {
-    propio: "ESPERANDO   AL   RIVAL   PARA   CONTINUAR",
-    rival: "EL   RIVAL   QUIERE   CONTINUAR",
-  },
-  reiniciar: {
-    propio: "ESPERANDO   AL   RIVAL   PARA   REINICIAR",
-    rival: "EL   RIVAL   QUIERE   REINICIAR",
-  },
-};
-
-/** Acciones votables, en orden de prioridad para el aviso. */
-export const ACCIONES = /** @type {AccionVotable[]} */ (Object.keys(TEXTOS));
+export const ACCIONES = ["pausa", "continuar", "reiniciar"];
 
 //---------------------------------------------------------------------------
 //                                ESTADO
@@ -87,7 +76,7 @@ export function textoEstado() {
   for (const accion of ACCIONES) {
     const propio = votosPropios.has(accion);
     if (propio !== votosRival.has(accion)) {
-      return propio ? TEXTOS[accion].propio : TEXTOS[accion].rival;
+      return t(`votos.${accion}.${propio ? "propio" : "rival"}`);
     }
   }
   return "";

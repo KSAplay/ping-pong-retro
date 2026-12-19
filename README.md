@@ -36,6 +36,7 @@ Ping Pong clásico en blanco y negro con sonidos 8-bit. Juega contra la máquina
 - **Multijugador online** entre dos dispositivos, sin registros ni cuentas: uno crea una sala y el otro entra con un código de 4 letras o con un enlace.
 - **Jugable en móvil** con controles táctiles (en horizontal).
 - **Sonidos 8-bit**, opción de silencio y pantalla completa.
+- **En español e inglés**: se cambia en Opciones → Idioma y el juego lo recuerda.
 - **Pausa** con <kbd>Esc</kbd> o con el botón "atrás" del móvil; la partida se pausa sola al cambiar de pestaña.
 - Se adapta al tamaño de la ventana sin perder la partida.
 
@@ -94,7 +95,9 @@ Y abre la dirección que indique (por defecto `http://localhost:3000`). No hay d
     ├── sistema/
     │   ├── render.js       # Dibujo en el canvas
     │   ├── sonido.js       # Efectos de sonido
-    │   └── red.js          # Conexión online (PeerJS)
+    │   ├── red.js          # Conexión online (PeerJS)
+    │   ├── idioma.js       # Idioma actual y traducción de la interfaz
+    │   └── textos.js       # Textos del juego en español e inglés
     └── assets/             # Sonidos e imágenes
 ```
 

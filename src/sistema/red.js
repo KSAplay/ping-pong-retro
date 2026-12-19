@@ -51,14 +51,18 @@ const OPCIONES_CANAL_RAPIDO = {
 };
 const LATIDO = { tipo: "latido" };
 
-/** Texto (para la interfaz) de cada tipo de error de PeerJS. */
-const MENSAJES_ERROR = {
-  "peer-unavailable": "SALA   NO   ENCONTRADA",
-  "browser-incompatible": "NAVEGADOR   NO   COMPATIBLE",
-  "unavailable-id": "NO   SE   PUDO   CREAR   LA   SALA",
+/**
+ * Tipos de error que ve la interfaz (que tiene un texto para cada uno), más
+ * "cancelada", que la interfaz ignora.
+ * @typedef {"salaNoEncontrada" | "navegadorIncompatible" | "salaNoCreada" | "tiempoAgotado" | "sinConexion" | "cancelada"} TipoError
+ */
+
+/** @type {Record<string, TipoError>} Tipo propio de cada error de PeerJS que se distingue. */
+const TIPOS_ERROR_PEERJS = {
+  "peer-unavailable": "salaNoEncontrada",
+  "browser-incompatible": "navegadorIncompatible",
+  "unavailable-id": "salaNoCreada",
 };
-const ERROR_SIN_CONEXION = "SIN   CONEXION";
-const ERROR_TIEMPO_AGOTADO = "TIEMPO   AGOTADO";
 
 //---------------------------------------------------------------------------
 //                                ESTADO
@@ -108,7 +112,7 @@ export async function crearSala() {
     try {
       peerSala = await abrirPeer(propia, PREFIJO_SALA + generarCodigo());
     } catch (error) {
-      if (error.tipo !== "unavailable-id" || intento === INTENTOS_CREAR_SALA) {
+      if (error.tipo !== "salaNoCreada" || intento === INTENTOS_CREAR_SALA) {
         throw error;
       }
     }
@@ -153,7 +157,7 @@ export async function unirseSala(codigo) {
       new Promise((resolver, rechazar) => {
         nueva.on("open", resolver);
         // "peer-unavailable" (sala inexistente) llega por el peer, no por la conexión
-        peerPropio.on("error", (error) => rechazar(crearError(error.type)));
+        peerPropio.on("error", (error) => rechazar(errorPeerJS(error)));
       })
     );
     comprobarVigente(propia);
@@ -284,7 +288,7 @@ async function cargarPeerJS() {
   try {
     ({ Peer: ClasePeer } = await import(URL_PEERJS));
   } catch {
-    throw crearError();
+    throw crearError("sinConexion");
   }
 }
 
@@ -301,7 +305,7 @@ async function abrirPeer(propia, id) {
     await conLimiteDeTiempo(
       new Promise((resolver, rechazar) => {
         nuevo.on("open", resolver);
-        nuevo.on("error", (error) => rechazar(crearError(error.type)));
+        nuevo.on("error", (error) => rechazar(errorPeerJS(error)));
       })
     );
     comprobarVigente(propia);
@@ -379,7 +383,7 @@ function conLimiteDeTiempo(promesa) {
   let idEspera;
   const espera = new Promise((_, rechazar) => {
     idEspera = setTimeout(
-      () => rechazar(crearError("tiempo")),
+      () => rechazar(crearError("tiempoAgotado")),
       TIEMPO_CONEXION
     );
   });
@@ -387,16 +391,21 @@ function conLimiteDeTiempo(promesa) {
 }
 
 /**
- * Crea un error con el texto que se mostrará en la interfaz.
- * @param {string} [tipo] Tipo de error de PeerJS, o "tiempo".
- * @returns {Error & { tipo?: string }}
+ * Crea un error de red. Solo lleva el tipo: el texto lo pone la interfaz en su idioma.
+ * @param {TipoError} tipo
+ * @returns {Error & { tipo: TipoError }}
  */
 function crearError(tipo) {
-  const texto =
-    tipo === "tiempo"
-      ? ERROR_TIEMPO_AGOTADO
-      : MENSAJES_ERROR[tipo] ?? ERROR_SIN_CONEXION;
-  return Object.assign(new Error(texto), { tipo });
+  return Object.assign(new Error(tipo), { tipo });
+}
+
+/**
+ * Traduce un error de PeerJS a uno propio; los que no se distinguen son "sin conexión".
+ * @param {{ type: string }} error Error emitido por PeerJS.
+ * @returns {Error & { tipo: TipoError }}
+ */
+function errorPeerJS(error) {
+  return crearError(TIPOS_ERROR_PEERJS[error.type] ?? "sinConexion");
 }
 
 /** @returns {string} Código de sala al azar. */

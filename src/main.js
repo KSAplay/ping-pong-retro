@@ -8,6 +8,8 @@ import * as render from "./sistema/render.js";
 import * as red from "./sistema/red.js";
 import * as barraIA from "./juego/maquina.js";
 import * as votacion from "./juego/votacion.js";
+import * as idioma from "./sistema/idioma.js";
+import { t } from "./sistema/idioma.js";
 import { barra1, barra2, pelota } from "./juego/objetos.js";
 import { SEGUNDO, numeroAleatorio, esMovil, esVertical } from "./utils.js";
 
@@ -58,26 +60,6 @@ const PERIODO_DEMO = 2.5 * SEGUNDO;
 const AMPLITUD_DEMO = 0.3;
 /** Distancia de la mano de la guía táctil a su borde lateral, en fracción del ancho. */
 const DISTANCIA_MANO = 0.2;
-
-/**
- * Textos del modo online. Con triple espacio entre palabras porque el espacio
- * de la fuente arcade es muy estrecho.
- */
-const TEXTOS = {
-  creandoSala: "CREANDO   SALA...",
-  esperandoRival: "ESPERANDO   RIVAL...",
-  enlaceCopiado: "ENLACE   COPIADO.   ESPERANDO   RIVAL...",
-  conectando: "CONECTANDO...",
-  codigoInvalido: `ESCRIBE   LAS   ${red.LARGO_CODIGO}   LETRAS`,
-  rivalAusente: "ESPERANDO   AL   RIVAL",
-  rivalSalio: "EL   RIVAL   SALIO",
-  conexionPerdida: "CONEXION   PERDIDA",
-  versionDistinta: "EL   RIVAL   USA   OTRA   VERSION",
-  ladoPropio: "TU   BARRA   ES   LA   ",
-  // `.ganador` colapsa los espacios normales: se separan con espacios de no separación
-  ganaste: "Tu\u00A0\u00A0\u00A0ganas\u00A0\u00A0!",
-  perdiste: "Rival\u00A0\u00A0\u00A0gana\u00A0\u00A0!",
-};
 
 /** Elementos del DOM que el juego manipula. */
 const ui = {
@@ -131,8 +113,7 @@ const SONIDOS_PARTIDA = {
 /**
  * @typedef {Object} Jugador
  * @property {typeof barra1} barra Barra que controla.
- * @property {string} nombre Nombre mostrado al ganar.
- * @property {string} lado Lado de la mesa, como se muestra en el aviso online.
+ * @property {1 | 2} numero Número del jugador (1 = izquierda): para los textos de ganador y de lado.
  * @property {number} puntaje Puntos en la partida actual.
  * @property {HTMLElement} marcador Marcador durante la partida.
  * @property {HTMLElement} marcadorFinal Marcador de la pantalla de Game Over.
@@ -147,8 +128,7 @@ const SONIDOS_PARTIDA = {
 const jugadores = [
   {
     barra: barra1,
-    nombre: "Jugador 1",
-    lado: "IZQUIERDA",
+    numero: 1,
     puntaje: 0,
     marcador: document.querySelector(".puntaje-1"),
     marcadorFinal: document.querySelector(".puntaje-final-1"),
@@ -160,8 +140,7 @@ const jugadores = [
   },
   {
     barra: barra2,
-    nombre: "Jugador 2",
-    lado: "DERECHA",
+    numero: 2,
     puntaje: 0,
     marcador: document.querySelector(".puntaje-2"),
     marcadorFinal: document.querySelector(".puntaje-final-2"),
@@ -219,7 +198,7 @@ const ACCIONES_PARTIDA = {
 const MANEJADORES_MENSAJES = {
   hola: ({ version, ausente }) => {
     if (version !== VERSION_PROTOCOLO) {
-      terminarOnline(TEXTOS.versionDistinta);
+      terminarOnline(t("online.versionDistinta"));
       return;
     }
     rivalAusente = ausente;
@@ -252,7 +231,7 @@ const MANEJADORES_MENSAJES = {
     rivalAusente = valor;
     actualizarAusencias();
   },
-  salir: () => terminarOnline(TEXTOS.rivalSalio),
+  salir: () => terminarOnline(t("online.rivalSalio")),
 };
 
 //---------------------------------------------------------------------------
@@ -654,8 +633,8 @@ function emitirSonido(nombre) {
  * @returns {string} Texto de la pantalla de Game Over.
  */
 function textoGanador(ganador) {
-  if (!esOnline()) return ganador.nombre + "   gana  !";
-  return ganador === jugadorPropio() ? TEXTOS.ganaste : TEXTOS.perdiste;
+  if (!esOnline()) return t("partida.gana", ganador.numero);
+  return t(ganador === jugadorPropio() ? "partida.ganaste" : "partida.perdiste");
 }
 
 /** Coloca ambas barras a media altura. */
@@ -1012,11 +991,11 @@ function mostrarAvisoLado() {
 function actualizarAviso() {
   let texto = "";
   if (rivalAusente) {
-    texto = TEXTOS.rivalAusente;
+    texto = t("online.rivalAusente");
   } else if (esOnline()) {
     texto =
       votacion.textoEstado() ||
-      (avisoLadoVisible ? TEXTOS.ladoPropio + jugadorPropio().lado : "");
+      (avisoLadoVisible ? t("online.ladoPropio", jugadorPropio().numero) : "");
   }
   ui.avisoOnline.textContent = texto;
 }
@@ -1058,15 +1037,15 @@ function abrirMenuOnline() {
 async function crearSala() {
   mostrarMenu(ui.menuCrearSala);
   ui.codigoSala.textContent = "";
-  ui.estadoCrearSala.textContent = TEXTOS.creandoSala;
+  ui.estadoCrearSala.textContent = t("online.creandoSala");
   ui.botonCompartir.style.display = "none";
   try {
     ui.codigoSala.textContent = await red.crearSala();
-    ui.estadoCrearSala.textContent = TEXTOS.esperandoRival;
+    ui.estadoCrearSala.textContent = t("online.esperandoRival");
     if (puedeCompartir()) ui.botonCompartir.style.display = "";
   } catch (error) {
     // "cancelada": el usuario salió del menú mientras se creaba
-    if (error.tipo !== "cancelada") ui.estadoCrearSala.textContent = error.message;
+    if (error.tipo !== "cancelada") ui.estadoCrearSala.textContent = t(`errores.${error.tipo}`);
   }
 }
 
@@ -1087,7 +1066,7 @@ function compartirEnlace() {
   } else if (navigator.clipboard) {
     navigator.clipboard
       .writeText(url)
-      .then(() => (ui.estadoCrearSala.textContent = TEXTOS.enlaceCopiado))
+      .then(() => (ui.estadoCrearSala.textContent = t("online.enlaceCopiado")))
       .catch(() => {});
   }
 }
@@ -1104,18 +1083,18 @@ function abrirUnirse() {
 async function conectarSala() {
   const codigo = red.normalizarCodigo(ui.campoCodigo.value);
   if (!codigo) {
-    ui.estadoUnirse.textContent = TEXTOS.codigoInvalido;
+    ui.estadoUnirse.textContent = t("online.codigoInvalido", red.LARGO_CODIGO);
     return;
   }
   sonido.reproducir(sonido.pressBoton);
   ui.campoCodigo.value = codigo;
   ui.campoCodigo.blur(); // cierra el teclado del móvil
-  ui.estadoUnirse.textContent = TEXTOS.conectando;
+  ui.estadoUnirse.textContent = t("online.conectando");
   try {
     await red.unirseSala(codigo);
     iniciarPartidaOnline("invitado");
   } catch (error) {
-    if (error.tipo !== "cancelada") ui.estadoUnirse.textContent = error.message;
+    if (error.tipo !== "cancelada") ui.estadoUnirse.textContent = t(`errores.${error.tipo}`);
   }
 }
 
@@ -1287,6 +1266,12 @@ function abrirRepositorio() {
   window.open(URL_REPOSITORIO, "_blank", "noopener");
 }
 
+/** Cambia al siguiente idioma desde el menú de opciones. */
+function cambiarIdioma() {
+  sonido.reproducir(sonido.pressBoton);
+  idioma.alternarIdioma();
+}
+
 /** Alterna la pantalla completa y su casilla en el menú de opciones. */
 function pantallaCompleta() {
   if (document.fullscreenElement) {
@@ -1363,6 +1348,7 @@ const ACCIONES_BOTONES = {
   ".boton-opciones": () => mostrarMenu(ui.menuOpciones),
   ".boton-salir-juego": salirDelJuego,
   ".boton-estrella": abrirRepositorio,
+  ".boton-idioma": cambiarIdioma,
   ".boton-local": multijugadorLocal,
   ".boton-online": abrirMenuOnline,
   ".boton-crear-sala": crearSala,
@@ -1383,6 +1369,10 @@ for (const [selector, accion] of Object.entries(ACCIONES_BOTONES)) {
     .forEach((boton) => boton.addEventListener("click", accion));
 }
 
+// Antes de que se muestre la interfaz (en el load), para que no aparezca un
+// instante en español si el idioma guardado es otro
+idioma.init();
+
 ui.campoCodigo.maxLength = red.LARGO_CODIGO;
 ui.campoCodigo.addEventListener("keydown", (event) => {
   if (event.key === "Enter") conectarSala();
@@ -1393,7 +1383,7 @@ red.alRecibir((mensaje) => {
   if (esOnline()) MANEJADORES_MENSAJES[mensaje?.tipo]?.(mensaje);
 });
 red.alDesconectar(() => {
-  if (esOnline()) terminarOnline(TEXTOS.conexionPerdida);
+  if (esOnline()) terminarOnline(t("online.conexionPerdida"));
 });
 
 teclado.alPresionar("Escape", retroceder);
