@@ -32,9 +32,24 @@ const MITAD_BORDE = render.grosorBorde / 2;
 /** Clave con la que se marca en `history.state` la entrada propia del juego. */
 const CLAVE_HISTORIAL = "pingPong";
 /** Versión del protocolo online: con versiones distintas no se puede jugar. */
-const VERSION_PROTOCOLO = 1;
+const VERSION_PROTOCOLO = 2;
 /** Tiempo que se muestra, al empezar una partida online, qué barra es la propia. */
 const DURACION_AVISO_LADO = 3 * SEGUNDO;
+/**
+ * Intervalo mínimo (ms) entre envíos de estado o barra: con pantallas de 120 o
+ * 144 Hz no se envía en todos los frames. El margen evita saltarse frames a
+ * 60 Hz por pequeñas variaciones del tiempo de frame.
+ */
+const INTERVALO_ENVIO = SEGUNDO / 60;
+const MARGEN_ENVIO = 2;
+/**
+ * Fracción de la diferencia que se corrige por frame a 60 fps, online, en lo
+ * que llega del rival (pelota en el invitado, barra rival en ambos). Evita los
+ * tirones de los mensajes que llegan a ritmo irregular.
+ */
+const SUAVIZADO_RED = 0.5;
+/** Diferencia (fracción del ancho) a partir de la cual la pelota salta sin suavizar (p. ej. tras un punto). */
+const MAX_CORRECCION_SUAVE = 0.15;
 /** Duración (ms) de una subida y bajada completa de la mano de la guía táctil. */
 const PERIODO_DEMO = 2.5 * SEGUNDO;
 /** Recorrido de la mano de la guía táctil: fracción del alto a cada lado del centro. */
@@ -208,17 +223,16 @@ const MANEJADORES_MENSAJES = {
     rivalAusente = ausente;
     actualizarAusencias();
   },
-  // Anfitrión → invitado, cada frame
+  // Anfitrión → invitado, por el canal rápido
   estado: (estado) => {
-    if (!render.estaJugando) return;
-    restaurarPartida(estado, [jugador1]); // la barra propia se mueve en local
-    estado.sonidos.forEach((nombre) =>
-      sonido.reproducir(SONIDOS_PARTIDA[nombre])
-    );
+    if (render.estaJugando) aplicarEstadoAnfitrion(estado);
   },
-  // Invitado → anfitrión, cuando mueve su barra
+  // Anfitrión → invitado, por el canal fiable (un sonido perdido no vuelve)
+  sonidos: ({ nombres }) =>
+    nombres.forEach((nombre) => sonido.reproducir(SONIDOS_PARTIDA[nombre])),
+  // Invitado → anfitrión, por el canal rápido
   barra: ({ y }) => {
-    if (modo === "anfitrion") barra2.setY(y * render.canvasAlto);
+    if (modo === "anfitrion") yBarraRival = y;
   },
   voto: ({ accion, valor }) => {
     votacion.recibirVoto(accion, valor);
@@ -227,7 +241,11 @@ const MANEJADORES_MENSAJES = {
   },
   // Anfitrión → invitado: los dos votaron y la acción se ejecuta
   accion: ({ accion }) => ejecutarAccion(accion),
-  fin: ({ ganador }) => gameOver(jugadores[ganador]),
+  // Lleva los puntajes: el último estado pudo perderse por el canal rápido
+  fin: ({ ganador, puntajes }) => {
+    actualizarPuntajes(puntajes);
+    gameOver(jugadores[ganador]);
+  },
   ausente: ({ valor }) => {
     rivalAusente = valor;
     actualizarAusencias();
@@ -260,13 +278,17 @@ const pilaMenus = [];
 let minVelocidadX, maxVelocidadX, minVelocidadY, maxVelocidadY;
 
 // --- Online ---
-/** Sonidos de este frame que el anfitrión enviará con el próximo estado. @type {string[]} */
+/** Sonidos de este frame que el anfitrión enviará al invitado. @type {string[]} */
 const sonidosPendientes = [];
 /** El jugador tiene el juego en segundo plano o la pantalla en vertical. */
 let estoyAusente = false;
 let rivalAusente = false;
-/** Última Y (proporción del alto) de la barra propia enviada por el invitado. */
-let ultimaYEnviada = null;
+/** Marca de tiempo del último estado o barra enviado (ver {@link INTERVALO_ENVIO}). */
+let ultimoEnvio = 0;
+/** Última Y (proporción del alto) recibida de la barra del rival, o `null`. */
+let yBarraRival = null;
+/** Diferencia (px) entre la pelota predicha por el invitado y la del anfitrión, que se corrige poco a poco. */
+const correccionPelota = { x: 0, y: 0 };
 let avisoLadoVisible = false;
 let idAvisoLado;
 
@@ -313,7 +335,7 @@ function gameLoop(time) {
   comprobarPuntos();
 
   const ganador = jugadores.find((j) => j.puntaje === META_PUNTAJE);
-  if (modo === "anfitrion") enviarEstado(ganador);
+  if (modo === "anfitrion") enviarEstado(time, ganador);
   if (ganador) {
     gameOver(ganador);
   } else {
@@ -323,8 +345,9 @@ function gameLoop(time) {
 
 /**
  * Un frame del invitado: dibuja, mueve su barra en local (para que responda
- * sin retraso) y la envía. La pelota se predice hasta que llega el siguiente
- * estado del anfitrión, que es quien decide golpes y puntos.
+ * sin retraso) y la envía. La pelota se predice entre los estados del
+ * anfitrión, que es quien decide golpes y puntos, y se va corrigiendo hacia
+ * ellos sin saltos.
  * @param {DOMHighResTimeStamp} time Marca de tiempo de requestAnimationFrame.
  */
 function bucleInvitado(time) {
@@ -332,12 +355,14 @@ function bucleInvitado(time) {
   render.renderizar();
 
   const timeDelta = calcularDelta(time, lastTick);
+  const factor = timeDelta / FRAME_60;
   lastTick = time;
 
   moverPelota(timeDelta);
+  corregirPelota(factor);
   rebotarEnBordes();
-  procesarEntradaJugadores(timeDelta / FRAME_60, modo);
-  enviarBarra();
+  procesarEntradaJugadores(factor, modo);
+  enviarBarra(time);
 
   idFrameJuego = requestAnimationFrame(bucleInvitado);
 }
@@ -402,7 +427,9 @@ function setValoresIniciales() {
   estaPausado = false;
   enGameOver = false;
   lastTick = 0;
-  ultimaYEnviada = null;
+  ultimoEnvio = 0;
+  yBarraRival = null;
+  correccionPelota.x = correccionPelota.y = 0;
   sonidosPendientes.length = 0;
   render.setJugando(false);
 
@@ -493,6 +520,7 @@ function procesarEntradaJugadores(factor, modoEntrada) {
       // Online cada uno mueve solo su barra, con cualquiera de los dos juegos
       // de teclas; la del rival llega por la red
       moverBarraHumana(jugadorPropio(), factor, jugadores);
+      acercarBarraRival(factor);
   }
 }
 
@@ -657,24 +685,38 @@ function capturarPartida() {
  * Restaura una partida guardada con {@link capturarPartida} sobre el canvas
  * actual (con las dimensiones ya ajustadas).
  * @param {EstadoPartida} partida
- * @param {Jugador[]} [conBarra] Jugadores cuya barra se restaura.
  */
-function restaurarPartida(partida, conBarra = jugadores) {
+function restaurarPartida(partida) {
   const ancho = render.canvasAncho;
   const alto = render.canvasAlto;
   pelota.setX(partida.pelotaX * ancho);
   pelota.setY(partida.pelotaY * alto);
-  pelota.setVelocidadX(partida.velocidadX * ancho);
-  pelota.setVelocidadY(partida.velocidadY * ancho);
+  actualizarMovimientoPelota(partida);
+  jugadores.forEach((j, i) => j.barra.setY(partida.barrasY[i] * alto));
+  actualizarPuntajes(partida.puntajes);
+}
+
+/**
+ * Copia la velocidad y la dirección de la pelota de una partida guardada.
+ * @param {EstadoPartida} partida
+ */
+function actualizarMovimientoPelota(partida) {
+  pelota.setVelocidadX(partida.velocidadX * render.canvasAncho);
+  pelota.setVelocidadY(partida.velocidadY * render.canvasAncho);
   pelota.setDireccionX(partida.direccionX);
   pelota.setDireccionY(partida.direccionY);
+}
+
+/**
+ * Pone los puntajes y sus marcadores.
+ * @param {number[]} puntajes Puntaje de cada jugador.
+ */
+function actualizarPuntajes(puntajes) {
   jugadores.forEach((j, i) => {
-    if (conBarra.includes(j)) j.barra.setY(partida.barrasY[i] * alto);
     // Online llega un estado por frame: el DOM solo se toca si cambia
-    if (j.puntaje !== partida.puntajes[i]) {
-      j.puntaje = partida.puntajes[i];
-      j.marcador.textContent = j.puntaje;
-    }
+    if (j.puntaje === puntajes[i]) return;
+    j.puntaje = puntajes[i];
+    j.marcador.textContent = j.puntaje;
   });
 }
 
@@ -684,6 +726,7 @@ function reescalarPartida() {
   render.init();
   ajustarDimensiones();
   restaurarPartida(partida);
+  correccionPelota.x = correccionPelota.y = 0;
 }
 
 //---------------------------------------------------------------------------
@@ -785,6 +828,11 @@ function jugadorPropio() {
   return modo === "invitado" ? jugador2 : jugador1;
 }
 
+/** @returns {Jugador} Jugador que se controla en el otro dispositivo en el modo online. */
+function jugadorRival() {
+  return modo === "invitado" ? jugador1 : jugador2;
+}
+
 /** @returns {boolean} true si, online, alguno de los dos está ausente. */
 function hayAusentes() {
   return esOnline() && (estoyAusente || rivalAusente);
@@ -812,24 +860,93 @@ function iniciarPartidaOnline(rol) {
 }
 
 /**
- * Envía al invitado el estado del frame y, si alguien ganó, el final.
+ * Envía al invitado los sonidos del frame, el estado (a lo sumo cada
+ * {@link INTERVALO_ENVIO}) y, si alguien ganó, el final.
+ * @param {DOMHighResTimeStamp} time Marca de tiempo del frame.
  * @param {Jugador | undefined} ganador
  */
-function enviarEstado(ganador) {
-  red.enviar({
-    tipo: "estado",
-    ...capturarPartida(),
-    sonidos: sonidosPendientes.splice(0),
-  });
-  if (ganador) red.enviar({ tipo: "fin", ganador: jugadores.indexOf(ganador) });
+function enviarEstado(time, ganador) {
+  if (sonidosPendientes.length) {
+    red.enviar({ tipo: "sonidos", nombres: sonidosPendientes.splice(0) });
+  }
+  if (ganador || tocaEnviar(time)) {
+    red.enviarRapido({ tipo: "estado", ...capturarPartida() });
+  }
+  if (ganador) {
+    red.enviar({
+      tipo: "fin",
+      ganador: jugadores.indexOf(ganador),
+      puntajes: jugadores.map((j) => j.puntaje),
+    });
+  }
 }
 
-/** Envía la posición de la barra del invitado, solo si cambió. */
-function enviarBarra() {
-  const y = barra2.getY() / render.canvasAlto;
-  if (y === ultimaYEnviada) return;
-  ultimaYEnviada = y;
-  red.enviar({ tipo: "barra", y });
+/**
+ * Envía la posición de la barra del invitado. Se envía aunque no cambie: por
+ * el canal rápido puede perderse, y la siguiente la repone.
+ * @param {DOMHighResTimeStamp} time Marca de tiempo del frame.
+ */
+function enviarBarra(time) {
+  if (!tocaEnviar(time)) return;
+  red.enviarRapido({ tipo: "barra", y: barra2.getY() / render.canvasAlto });
+}
+
+/**
+ * @param {DOMHighResTimeStamp} time Marca de tiempo del frame.
+ * @returns {boolean} true si pasó {@link INTERVALO_ENVIO} desde el último envío (y lo registra).
+ */
+function tocaEnviar(time) {
+  if (time - ultimoEnvio < INTERVALO_ENVIO - MARGEN_ENVIO) return false;
+  ultimoEnvio = time;
+  return true;
+}
+
+/**
+ * Invitado: aplica el estado del anfitrión. La velocidad y la dirección de la
+ * pelota se copian; su posición no salta, sino que se corrige poco a poco
+ * ({@link corregirPelota}), salvo que la diferencia sea grande (un punto).
+ * @param {EstadoPartida} estado
+ */
+function aplicarEstadoAnfitrion(estado) {
+  const ancho = render.canvasAncho;
+  const x = estado.pelotaX * ancho;
+  const y = estado.pelotaY * render.canvasAlto;
+  actualizarMovimientoPelota(estado);
+  correccionPelota.x = x - pelota.getX();
+  correccionPelota.y = y - pelota.getY();
+  if (Math.hypot(correccionPelota.x, correccionPelota.y) > ancho * MAX_CORRECCION_SUAVE) {
+    pelota.setX(x);
+    pelota.setY(y);
+    correccionPelota.x = correccionPelota.y = 0;
+  }
+  yBarraRival = estado.barrasY[0];
+  actualizarPuntajes(estado.puntajes);
+}
+
+/**
+ * Invitado: aplica a la pelota una parte de la corrección pendiente.
+ * @param {number} factor Factor de tiempo del frame (1 = 60 fps).
+ */
+function corregirPelota(factor) {
+  const parte = Math.min(1, SUAVIZADO_RED * factor);
+  const dx = correccionPelota.x * parte;
+  const dy = correccionPelota.y * parte;
+  pelota.setX(pelota.getX() + dx);
+  pelota.setY(pelota.getY() + dy);
+  correccionPelota.x -= dx;
+  correccionPelota.y -= dy;
+}
+
+/**
+ * Acerca la barra del rival a la última posición recibida, sin saltos.
+ * @param {number} factor Factor de tiempo del frame (1 = 60 fps).
+ */
+function acercarBarraRival(factor) {
+  if (yBarraRival === null) return;
+  const { barra } = jugadorRival();
+  const objetivo = yBarraRival * render.canvasAlto;
+  const parte = Math.min(1, SUAVIZADO_RED * factor);
+  barra.setY(barra.getY() + (objetivo - barra.getY()) * parte);
 }
 
 /**

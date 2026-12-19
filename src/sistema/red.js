@@ -36,6 +36,19 @@ const TIEMPO_CONEXION = 10 * SEGUNDO;
 const RETRASO_DESTRUIR = SEGUNDO / 2;
 /** Opciones de la conexión de datos: mensajes ordenados, sin pérdidas, en JSON. */
 const OPCIONES_CONEXION = { reliable: true, serialization: "json" };
+/**
+ * Canal rápido para el estado de la partida, sobre la misma conexión WebRTC:
+ * sin orden ni reenvíos, así un paquete perdido no retrasa a los siguientes
+ * (el siguiente estado ya lo reemplaza). Lo crean los dos lados con el mismo
+ * `id` (`negotiated`), sin renegociar; el id es alto para no chocar con el
+ * canal de PeerJS.
+ */
+const OPCIONES_CANAL_RAPIDO = {
+  negotiated: true,
+  id: 100,
+  ordered: false,
+  maxRetransmits: 0,
+};
 const LATIDO = { tipo: "latido" };
 
 /** Texto (para la interfaz) de cada tipo de error de PeerJS. */
@@ -56,6 +69,12 @@ let ClasePeer = null;
 let peer = null;
 /** Conexión de datos abierta con el rival, o `null`. */
 let conexion = null;
+/** @type {RTCDataChannel | null} Canal rápido (ver {@link OPCIONES_CANAL_RAPIDO}). */
+let canalRapido = null;
+/** Número del último mensaje rápido enviado. */
+let secuenciaEnviada = 0;
+/** Número del último mensaje rápido recibido: los anteriores que lleguen tarde se descartan. */
+let secuenciaRecibida = 0;
 let idLatido;
 /** Marca de tiempo del último mensaje recibido del rival. */
 let ultimoMensaje = 0;
@@ -154,12 +173,30 @@ export function enviar(mensaje) {
 }
 
 /**
+ * Envía un mensaje que el siguiente reemplaza (estado de la partida, posición
+ * de una barra): puede perderse y no espera a los anteriores. Mientras el
+ * canal rápido no esté abierto, usa el normal.
+ * @param {Object} mensaje Objeto serializable a JSON con una propiedad `tipo`.
+ */
+export function enviarRapido(mensaje) {
+  if (canalRapido?.readyState !== "open") {
+    enviar(mensaje);
+    return;
+  }
+  canalRapido.send(
+    JSON.stringify({ ...mensaje, secuencia: ++secuenciaEnviada })
+  );
+}
+
+/**
  * Cierra la conexión y la sala sin avisar a {@link alDesconectar}.
  */
 export function cerrar() {
   generacion++;
   clearInterval(idLatido);
   toleranciaSilencio = TIEMPO_SIN_RESPUESTA;
+  canalRapido?.close();
+  canalRapido = null;
   // `flush` envía lo pendiente y un aviso de cierre: el rival nota la salida al instante
   conexion?.close({ flush: true });
   conexion = null;
@@ -295,6 +332,21 @@ function prepararConexion(nueva) {
     ultimoMensaje = performance.now();
     if (mensaje?.tipo !== LATIDO.tipo) alRecibirCallback(mensaje);
   });
+
+  secuenciaEnviada = 0;
+  secuenciaRecibida = 0;
+  canalRapido = nueva.peerConnection.createDataChannel(
+    "rapido",
+    OPCIONES_CANAL_RAPIDO
+  );
+  canalRapido.onmessage = ({ data }) => {
+    const mensaje = JSON.parse(data);
+    // Sin orden garantizado: uno más viejo que el último recibido ya no sirve
+    if (mensaje.secuencia <= secuenciaRecibida) return;
+    secuenciaRecibida = mensaje.secuencia;
+    ultimoMensaje = performance.now();
+    alRecibirCallback(mensaje);
+  };
   nueva.on("close", () => perderConexion(nueva));
   nueva.on("error", () => perderConexion(nueva));
 
